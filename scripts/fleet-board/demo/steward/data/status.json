@@ -1,0 +1,11 @@
+{
+  "heartbeat": 1,
+  "pid": 1,
+  "mode": "live",
+  "targets": {
+    "captain": {"role": "舰长", "tokens": 280000, "window": 1000000, "phase": "IDLE"},
+    "crew-a": {"role": "舰员甲", "tokens": 640000, "window": 1000000, "phase": "IDLE"},
+    "crew-b": {"role": "舰员乙", "tokens": 410000, "window": 1000000, "phase": "IDLE"},
+    "crew-c": {"role": "舰员丙", "tokens": 120000, "window": 1000000, "phase": "IDLE"}
+  }
+}

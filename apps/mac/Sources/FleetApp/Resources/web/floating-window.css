@@ -1,0 +1,18 @@
+/* 极简浮窗图钉：只在拆出去的状态条弹窗里显示，主窗口里的状态条不显示。 */
+body.client-page .pulse .float-pin { display: none; }
+body.module-pop.client-page .pulse .float-pin {
+  display: inline-flex;
+  order: 99;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--sub);
+}
+body.module-pop.client-page .pulse .float-pin svg { width: 12px; height: 12px; display: block; }
+body.module-pop.client-page .pulse .float-pin[aria-pressed='true'] {
+  color: var(--acc, var(--ink));
+  background: color-mix(in srgb, var(--acc, var(--ink)) 16%, transparent);
+}

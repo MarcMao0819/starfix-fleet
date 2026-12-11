@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Interactive session wrapper for cursor-agent using workspace-scoped trust."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+
+
+ARG_NAMES = {
+    "shellToolCall": "command",
+    "readToolCall": "path",
+    "grepToolCall": "pattern",
+    "globToolCall": "globPattern",
+    "editToolCall": "path",
+    "writeToolCall": "path",
+    "deleteToolCall": "path",
+    "lsToolCall": "path",
+}
+TOOL_LABELS = {
+    "shellToolCall": "跑命令",
+    "readToolCall": "读文件",
+    "grepToolCall": "搜代码",
+    "globToolCall": "找文件",
+    "editToolCall": "改文件",
+    "writeToolCall": "写文件",
+    "deleteToolCall": "删文件",
+    "lsToolCall": "看目录",
+}
+
+
+def resolve_agent():
+    home = Path.home()
+    paths = [p for p in os.get_exec_path() if os.path.isabs(p)]
+    paths += [str(home / p) for p in (".local/bin", ".cargo/bin")]
+    paths += ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    found = shutil.which("cursor-agent", path=os.pathsep.join(paths))
+    if not found:
+        raise SystemExit("找不到 cursor-agent 可执行文件")
+    return found
+
+
+def state_file_for(wd):
+    fleet_home = os.environ.get("FLEET_HOME")
+    base = Path(fleet_home).expanduser().resolve() if fleet_home else (Path.home() / ".starfix")
+    chats = base / "cursor-chats"
+    chats.mkdir(mode=0o700, parents=True, exist_ok=True)
+    member_key = os.environ.get("FLEET_MEMBER_KEY", "")
+    if re.fullmatch(r"[a-z0-9-]+", member_key):
+        stem = member_key
+    else:
+        digest = hashlib.sha256(str(wd).encode("utf-8")).hexdigest()[:8]
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "-", wd.name).strip("-") or "workspace"
+        stem = f"{safe}-{digest}"
+    return chats / (stem + ".json")
+
+
+def save_json(path, data):
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(data, handle, ensure_ascii=False)
+            handle.flush()
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def load_chat(agent, wd, state_file, force_new):
+    if not force_new and state_file.is_file():
+        try:
+            saved = json.loads(state_file.read_text(encoding="utf-8"))
+            if isinstance(saved, dict) and isinstance(saved.get("chat"), str) and saved["chat"].strip():
+                return saved["chat"].strip()
+        except (OSError, ValueError):
+            pass
+    proc = subprocess.run([agent, "create-chat"], cwd=str(wd), capture_output=True, text=True, timeout=60)
+    lines = [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+    if proc.returncode != 0 or not lines:
+        detail = [line.strip() for line in (proc.stderr or proc.stdout or "").splitlines() if line.strip()]
+        raise SystemExit(detail[-1] if detail else f"cursor-agent create-chat 退出码 {proc.returncode}")
+    chat = lines[-1]
+    save_json(state_file, {"chat": chat, "cwd": str(wd)})
+    return chat
+
+
+def run_turn(agent, wd, chat, text, model, ask):
+    cmd = [
+        agent, "-p", "--trust", "--workspace", str(wd), "--resume", chat,
+        "--output-format", "stream-json", "--stream-partial-output",
+    ]
+    cmd += ["--mode", "ask"] if ask else ["--force"]
+    if model:
+        cmd += ["--model", model]
+    cmd.append(text)
+    proc = subprocess.Popen(
+        cmd, cwd=str(wd), stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+    )
+    said = ""
+    try:
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                if line.strip():
+                    print(line.rstrip(), flush=True)
+                continue
+            kind, subtype = event.get("type"), event.get("subtype")
+            if kind == "assistant":
+                content = (event.get("message") or {}).get("content") or []
+                chunk = "".join(block.get("text", "") for block in content if isinstance(block, dict))
+                if chunk and chunk == said:
+                    said = ""
+                    continue
+                said += chunk
+                sys.stdout.write(chunk)
+                sys.stdout.flush()
+            elif kind == "tool_call" and subtype == "started":
+                tool_call = event.get("tool_call") or {}
+                tool_name = next(iter(tool_call), "")
+                args = (tool_call.get(tool_name) or {}).get("args") or {}
+                arg = str(args.get(ARG_NAMES.get(tool_name, ""), ""))[:110]
+                said = ""
+                label = TOOL_LABELS.get(tool_name, tool_name.replace("ToolCall", "") or "用工具")
+                print(f"\n  ▸ {label} {arg}", flush=True)
+            elif kind == "result":
+                usage = event.get("usage") or {}
+                total_in = usage.get("inputTokens", 0) + usage.get("cacheReadTokens", 0)
+                print(
+                    f"\n── 本轮完：{(event.get('duration_ms') or 0) // 1000} 秒，"
+                    f"输入 {total_in}（其中缓存 {usage.get('cacheReadTokens', 0)}），"
+                    f"输出 {usage.get('outputTokens', 0)} ──",
+                    flush=True,
+                )
+    except KeyboardInterrupt:
+        proc.send_signal(signal.SIGINT)
+        print("\n── 这一轮被打断 ──", flush=True)
+    proc.wait()
+
+
+def parse_args(argv):
+    args = list(argv)
+    wd = None
+    model, ask, force_new, prompt = None, False, False, None
+    if args and not args[0].startswith("-"):
+        wd = Path(args.pop(0)).expanduser().resolve()
+    while args:
+        token = args.pop(0)
+        if token == "--model" and args:
+            model = args.pop(0)
+        elif token == "--ask":
+            ask = True
+        elif token == "--new":
+            force_new = True
+        elif not token.startswith("-"):
+            prompt = token
+        else:
+            raise SystemExit(f"不支持的参数：{token}")
+    wd = wd or Path.cwd().resolve()
+    if not wd.is_dir():
+        raise SystemExit(f"工作目录不存在：{wd}")
+    return wd, model, ask, force_new, prompt
+
+
+def main():
+    wd, model, ask, force_new, prompt = parse_args(sys.argv[1:])
+    agent = resolve_agent()
+    state_file = state_file_for(wd)
+    chat = load_chat(agent, wd, state_file, force_new)
+    label = (wd.name or "cursor").replace("〕", "") or "cursor"
+    suffix = ("，模型 " + model if model else "") + ("，只读" if ask else "")
+    print(f"〔cursor-crew {label}〕会话 {chat[:8]}{suffix}", flush=True)
+    tip = f"\n〔{label}〕下一句（同一会话，带上下文；/quit 退出）> "
+    while True:
+        if prompt:
+            run_turn(agent, wd, chat, prompt, model, ask)
+        try:
+            prompt = input(tip).strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if prompt in ("/quit", "/exit"):
+            break
+
+
+if __name__ == "__main__":
+    main()

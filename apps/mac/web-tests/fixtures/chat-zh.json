@@ -1,0 +1,107 @@
+{
+  "earlier": [
+    {
+      "id": "zh-1",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "给观测站取一个代号。"
+    },
+    {
+      "id": "zh-2",
+      "time": null,
+      "role": "assistant",
+      "type": "text",
+      "text": "用 **北窗** 吧。在北侧窗台就能找到观测点。"
+    }
+  ],
+  "messages": [
+    {
+      "id": "zh-3",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "请把今夜的观测计划整理成一页。先看设备清单，再给我一段方便复制的记录模板。"
+    },
+    {
+      "id": "zh-4",
+      "time": null,
+      "role": "tool",
+      "type": "tool_call",
+      "text": "",
+      "tool": {
+        "call_id": "sample-read",
+        "name": "Read",
+        "summary": "读文件 equipment.md",
+        "status": "pending",
+        "preview": ""
+      }
+    },
+    {
+      "id": "zh-5",
+      "time": null,
+      "role": "tool",
+      "type": "tool_result",
+      "text": "",
+      "tool": {
+        "call_id": "sample-read",
+        "name": "Read",
+        "summary": "读文件 equipment.md",
+        "status": "ok",
+        "preview": "binoculars\ntripod\nred torch"
+      }
+    },
+    {
+      "id": "zh-6",
+      "time": null,
+      "role": "tool",
+      "type": "tool_call",
+      "text": "",
+      "tool": {
+        "call_id": "sample-check",
+        "name": "Shell",
+        "summary": "跑命令 ls logs",
+        "status": "pending",
+        "preview": ""
+      }
+    },
+    {
+      "id": "zh-7",
+      "time": null,
+      "role": "tool",
+      "type": "tool_result",
+      "text": "",
+      "tool": {
+        "call_id": "sample-check",
+        "name": "Shell",
+        "summary": "跑命令 ls logs",
+        "status": "failed",
+        "preview": "ls: logs: No such file or directory"
+      }
+    },
+    {
+      "id": "zh-8",
+      "time": null,
+      "role": "assistant",
+      "type": "text",
+      "text": "## 北窗观测计划\n\n带上 **双筒望远镜** 和三脚架，出门前把红光灯调到最低档。\n\n- 在窗边固定三脚架\n- 记录 `sky` 和 `visibility`\n\n| 时段 | 观测内容 |\n| --- | --- |\n| 入夜 | 查看云量 |\n| 深夜 | 记录能见度 |\n\n> 先适应黑暗，再开始记录。\n\n```text\nsky: clear\nvisibility: good\n```"
+    },
+    {
+      "id": "zh-9",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "再补一行天气变化。"
+    }
+  ],
+  "usage": {
+    "tokens": {
+      "live": [
+        {
+          "member": "observer",
+          "verb": "整理记录模板"
+        }
+      ]
+    }
+  }
+}

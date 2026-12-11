@@ -1,0 +1,3 @@
+Starfix 已安装到「应用程序」。如果旧版仍在运行，请退出后重新打开 Starfix。如果没有自动打开，请在「应用程序」中双击 Starfix，并按系统提示操作。
+
+Starfix is installed in Applications. If the previous version is still running, quit and reopen Starfix. If Starfix did not open automatically, double-click it in Applications and follow any macOS prompts.

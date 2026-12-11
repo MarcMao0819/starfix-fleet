@@ -1,0 +1,16 @@
+{
+  "duration": 90,
+  "steps": [
+    {"at": 0, "event": "chat", "from": "负责人", "to": "舰长", "zh": "今天能看看借还清单吗？", "en": "Can we check the tool loan list today?", "expect": {"chat": 1, "exchanges": 0, "pending": 0, "crew": null}},
+    {"at": 7, "event": "chat", "from": "舰长", "to": "负责人", "zh": "可以。我先请舰员核对还没归还的工具。", "en": "Yes. I'll ask a crew member to check which tools are still out.", "expect": {"chat": 2, "exchanges": 0, "pending": 0, "crew": null}},
+    {"at": 14, "event": "dispatch", "task": "A", "zh": "核对还没归还的工具", "en": "Verify the tools still out", "expect": {"chat": 2, "exchanges": 1, "pending": 0, "crew": "待开工"}},
+    {"at": 22, "event": "working", "task": "A", "zh": "正在和借出记录逐条对照。", "en": "Comparing the list with each loan record.", "expect": {"chat": 2, "exchanges": 1, "pending": 0, "crew": "施工中"}},
+    {"at": 31, "event": "receipt", "task": "A", "zh": "还有三件工具在借，已核过借出人与应还日。", "en": "Three tools are still out. Their borrowers and due dates are verified.", "expect": {"chat": 2, "exchanges": 2, "pending": 0, "crew": "已交回执待验收"}},
+    {"at": 40, "event": "accept", "task": "A", "zh": "抽查了三条借出记录，和清单一致。", "en": "All three sample loan records match the list.", "expect": {"chat": 2, "exchanges": 3, "pending": 0, "crew": "已完成"}},
+    {"at": 49, "event": "block", "task": "B", "zh": "到期提醒等负责人选发送时间。", "en": "The due-date reminder is waiting for the owner to choose when it goes out.", "expect": {"chat": 2, "exchanges": 4, "pending": 0, "crew": "卡住"}},
+    {"at": 57, "event": "ask", "task": "B", "zh": "到期提醒哪天发？A：当天（建议）。B：提前一天。", "en": "When should the reminder go out? A: On the due date (recommended). B: The day before.", "expect": {"chat": 2, "exchanges": 5, "pending": 1, "crew": "卡住"}},
+    {"at": 66, "event": "answer", "zh": "A，归还当天发。", "en": "A, send it on the due date.", "expect": {"chat": 3, "exchanges": 6, "pending": 0, "crew": "卡住"}},
+    {"at": 75, "event": "unblock", "task": "B", "zh": "按归还当天发送，继续做提醒。", "en": "Continue building due-date reminders for the day the tool is due.", "expect": {"chat": 3, "exchanges": 6, "pending": 0, "crew": "施工中"}},
+    {"at": 84, "event": "dispatch", "task": "C", "zh": "下一轮：整理一周的逾期情况", "en": "Next round: summarize the week's overdue loans", "expect": {"chat": 3, "exchanges": 7, "pending": 0, "crew": "施工中"}}
+  ]
+}

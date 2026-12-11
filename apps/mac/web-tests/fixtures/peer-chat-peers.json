@@ -1,0 +1,89 @@
+{
+  "peers": [
+    {
+      "id": "desk-a",
+      "kind": "card",
+      "alias": "Aster",
+      "fp8": null,
+      "secretary_name": "Desk",
+      "connection": "connected",
+      "secretary_live": "busy",
+      "last_connected_at": "1999-01-02T08:30:00+08:00",
+      "queued": 0,
+      "blocked": null,
+      "revoked_by_peer": false,
+      "legacy": true
+    },
+    {
+      "id": "up-0123456789abcdef",
+      "kind": "upstream",
+      "alias": "Aster",
+      "fp8": "AbCdEf12",
+      "secretary_name": null,
+      "connection": "connected",
+      "secretary_live": null,
+      "last_connected_at": "1999-01-02T08:30:00+08:00",
+      "queued": 0,
+      "blocked": null,
+      "revoked_by_peer": false,
+      "legacy": true
+    },
+    {
+      "id": "desk-b",
+      "kind": "card",
+      "alias": "Birch",
+      "fp8": null,
+      "secretary_name": "Desk",
+      "connection": "connected",
+      "secretary_live": "idle",
+      "last_connected_at": "1999-01-02T08:30:00+08:00",
+      "queued": 0,
+      "blocked": null,
+      "revoked_by_peer": false,
+      "legacy": false
+    },
+    {
+      "id": "desk-c",
+      "kind": "card",
+      "alias": "Cedar",
+      "fp8": null,
+      "secretary_name": "Desk",
+      "connection": "disconnected",
+      "secretary_live": null,
+      "last_connected_at": "1999-01-02T08:30:00+08:00",
+      "queued": 2,
+      "blocked": "offline",
+      "revoked_by_peer": false,
+      "legacy": false
+    },
+    {
+      "id": "desk-d",
+      "kind": "card",
+      "alias": "Dune",
+      "fp8": null,
+      "secretary_name": "Desk",
+      "connection": "disconnected",
+      "secretary_live": null,
+      "last_connected_at": null,
+      "queued": 0,
+      "blocked": null,
+      "revoked_by_peer": false,
+      "legacy": false
+    },
+    {
+      "id": "desk-e",
+      "kind": "card",
+      "alias": "Elm",
+      "fp8": null,
+      "secretary_name": "Desk",
+      "connection": "connected",
+      "secretary_live": "exited",
+      "last_connected_at": "1999-01-02T08:30:00+08:00",
+      "queued": 0,
+      "blocked": null,
+      "revoked_by_peer": true,
+      "legacy": false
+    }
+  ],
+  "at": "1999-01-02T08:30:00+08:00"
+}

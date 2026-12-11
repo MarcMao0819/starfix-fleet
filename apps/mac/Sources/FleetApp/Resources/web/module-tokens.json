@@ -1,0 +1,403 @@
+{
+  "size": {
+    "radius": 6,
+    "grip-height": 22,
+    "corner": 9,
+    "outline": 1.5,
+    "label-font": 12,
+    "label-line": 22,
+    "pad-small": 4,
+    "pad": 6,
+    "pad-large": 10,
+    "focus-ring": 3.5,
+    "rule": 1,
+    "icon": 14,
+    "composer-min": 32,
+    "meter-min": 52,
+    "panel-min-width": 28,
+    "panel-min-height": 24,
+    "gap": 8,
+    "snap": 10,
+    "overlap": 12,
+    "edge-zone": 24,
+    "banner-height": 40,
+    "badge-radius": 6,
+    "chip-inset": 6,
+    "clasp-length": 22,
+    "clasp-depth": 12,
+    "peel": 14,
+    "grip-dot": 9,
+    "label-small-height": 44,
+    "label-small-width": 96,
+    "shadow-padding": 32,
+    "shadow-lift-padding": 64
+  },
+  "color": {
+    "light": {
+      "accent": "#2F6BFF",
+      "on-accent": "#FFFFFF",
+      "surface": "#FFFFFF",
+      "ink": "#1B1D21",
+      "line": "#E1E3E7",
+      "fill": "#2F6BFF",
+      "drop": "drop-shadow(0 1px 1px rgba(17,22,31,0.04)) drop-shadow(0 8px 12px rgba(17,22,31,0.07))"
+    },
+    "dark": {
+      "accent": "#6BA1FF",
+      "on-accent": "#FFFFFF",
+      "surface": "#191A1D",
+      "ink": "#ECEDEF",
+      "line": "#393B40",
+      "fill": "#3F7DF5",
+      "drop": "drop-shadow(0 1px 1px rgba(0,0,0,0.28)) drop-shadow(0 10px 14px rgba(0,0,0,0.32))"
+    }
+  },
+  "staleOpacity": 0.65,
+  "editTintPercent": 10,
+  "systemShadow": false,
+  "system": {
+    "accent": "#6BA1FF",
+    "fill": "#3F7DF5",
+    "glass": "#18181C",
+    "glassOpacity": 0.56,
+    "hairOpacity": 0.18
+  },
+  "modules": {
+    "title": {
+      "radius": 8,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "tokens": {
+      "radius": 8,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "quota": {
+      "radius": 8,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "quota-cell": {
+      "radius": 8,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "status": {
+      "radius": 12,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "language": {
+      "radius": 7,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "move": {
+      "radius": 7,
+      "surface": "bar",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "captain": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "import": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "readDaily": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "importMatters": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "terminalButton": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "separateTerminal": {
+      "radius": 7,
+      "surface": "card",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "remote": {
+      "radius": 7,
+      "surface": "side",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "team": {
+      "radius": 10,
+      "surface": "side",
+      "resize": "x",
+      "width": 268,
+      "height": 56,
+      "minWidth": 232,
+      "minHeight": 56
+    },
+    "tree": {
+      "radius": 14,
+      "surface": "side",
+      "resize": "xy",
+      "width": 288,
+      "height": 520,
+      "minWidth": 232,
+      "minHeight": 240
+    },
+    "board": {
+      "radius": 14,
+      "surface": "win",
+      "resize": "xy",
+      "width": 560,
+      "height": 480,
+      "minWidth": 360,
+      "minHeight": 280
+    },
+    "member": {
+      "radius": 14,
+      "surface": "win",
+      "resize": "xy",
+      "width": 560,
+      "height": 480,
+      "minWidth": 360,
+      "minHeight": 280
+    },
+    "report": {
+      "radius": 14,
+      "surface": "win",
+      "resize": "xy",
+      "width": 560,
+      "height": 480,
+      "minWidth": 360,
+      "minHeight": 280
+    },
+    "matters": {
+      "radius": 14,
+      "surface": "win",
+      "resize": "xy",
+      "width": 560,
+      "height": 480,
+      "minWidth": 360,
+      "minHeight": 280
+    },
+    "composer": {
+      "radius": 14,
+      "surface": "",
+      "resize": "x",
+      "width": 560,
+      "height": 0,
+      "minWidth": 360,
+      "minHeight": 85
+    },
+    "terminal": {
+      "radius": 14,
+      "surface": "",
+      "resize": "xy",
+      "width": 640,
+      "height": 400,
+      "minWidth": 420,
+      "minHeight": 240
+    },
+    "warning": {
+      "radius": 8,
+      "surface": "side",
+      "resize": "x",
+      "width": 268,
+      "height": 0,
+      "minWidth": 232,
+      "minHeight": 28
+    },
+    "modelRow": {
+      "radius": 7,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "handoffRow": {
+      "radius": 7,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "attachFile": {
+      "radius": 7,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "attachImage": {
+      "radius": 7,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    },
+    "send": {
+      "radius": 99,
+      "surface": "",
+      "resize": "",
+      "width": 0,
+      "height": 0,
+      "minWidth": 0,
+      "minHeight": 0
+    }
+  },
+  "shadow": {
+    "light": {
+      "rest": [
+        [
+          1,
+          1,
+          0.04
+        ],
+        [
+          8,
+          12,
+          0.07
+        ]
+      ],
+      "lift": [
+        [
+          14,
+          18,
+          0.15
+        ],
+        [
+          2,
+          3,
+          0.06
+        ]
+      ],
+      "idle": [
+        [
+          1,
+          1,
+          0.05
+        ]
+      ]
+    },
+    "dark": {
+      "rest": [
+        [
+          1,
+          1,
+          0.28
+        ],
+        [
+          10,
+          14,
+          0.32
+        ]
+      ],
+      "lift": [
+        [
+          18,
+          22,
+          0.6
+        ],
+        [
+          2,
+          4,
+          0.35
+        ]
+      ],
+      "idle": [
+        [
+          1,
+          1,
+          0.3
+        ]
+      ]
+    }
+  },
+  "motion": {
+    "edit": 180,
+    "lift": 120,
+    "detach": 260,
+    "snap": 220,
+    "return": 340,
+    "peel": 180,
+    "tip": 6000,
+    "undo": 5000
+  },
+  "css": {
+    "drag-hint-fill": "rgba(18,18,22,.70)",
+    "edge-stroke": "color-mix(in srgb,var(--acc) 55%,transparent)",
+    "soft-curve": "cubic-bezier(.2,.8,.2,1)",
+    "dock-curve": "cubic-bezier(.2,1,.3,1)"
+  }
+}

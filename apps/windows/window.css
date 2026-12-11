@@ -1,0 +1,6 @@
+/* Keep the shared layout, with a visible explanation at each composer. */
+#first, #teamLine, #memberSwitchSep, .composer-wrap .hint:not(.window-hint) {
+  display: none !important;
+}
+.composer[inert], .rail-foot[inert] { opacity: .5; }
+.command-right [role=status] { font-size: .85em; }

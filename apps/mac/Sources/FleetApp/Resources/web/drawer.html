@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN" class="clear-page">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>成员抽屉</title>
+<link rel="stylesheet" href="fleet.css">
+</head>
+<body class="drawer-page">
+<div class="drawer side-right" id="drawer">
+  <div class="drawer-tab" id="drawerTab"><span class="tab-dots" id="tabDots"></span></div>
+  <div class="drawer-panel">
+    <div class="drawer-grip"><i></i></div>
+    <div class="drawer-list" id="membersCol"></div>
+    <div class="dock-tip" id="dockTip" hidden><b></b><span></span></div>
+  </div>
+</div>
+
+<script src="motion.js"></script>
+<script src="time-dividers.js"></script>
+<script src="fleet.js"></script>
+<script src="panels.js"></script>
+<script>
+(function () {
+  'use strict';
+  const F = window.Fleet;
+  const P = window.FleetPanels;
+  const M = window.FleetMotion;
+  const drawerEl = document.getElementById('drawer');
+  const tabDots = document.getElementById('tabDots');
+  const membersCol = document.getElementById('membersCol');
+  const dockTip = document.getElementById('dockTip');
+
+  let drawer = P.drawerInitial();
+  let dwellTimer = null;
+  let lastHeight = 0;
+  let dock = null;
+
+  // 坞真放不下、要滚的时候才两头渐隐。已经滚到头的那一头不渐隐：贴边的头像放大时会顶到这里。
+  function syncScrollFade() {
+    const more = membersCol.scrollHeight > membersCol.clientHeight + 1;
+    membersCol.classList.toggle('is-scrolling', more);
+    membersCol.classList.toggle('at-top', membersCol.scrollTop < 1);
+    membersCol.classList.toggle('at-bottom', membersCol.scrollHeight - membersCol.clientHeight - membersCol.scrollTop < 1);
+  }
+
+  function reportHeight() {
+    syncScrollFade();
+    const h = Math.ceil(drawerEl.getBoundingClientRect().height);
+    if (h > 0 && h !== lastHeight) {
+      lastHeight = h;
+      F.postNative({ type: 'drawerResize', height: h });
+    }
+  }
+
+  // 拉出来的时候头像一个一个落进来，跟着窗口滑入的节奏；一个比一个晚，最多晚 220 毫秒。
+  function runCascade() {
+    membersCol.classList.remove('cascade');
+    void membersCol.offsetWidth;
+    membersCol.querySelectorAll('.dock-item').forEach((item, i) => {
+      item.style.setProperty('--i', `${M.stagger(i)}ms`);
+    });
+    membersCol.classList.add('cascade');
+  }
+
+  function render() {
+    const lang = F.state.lang;
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    drawerEl.classList.toggle('side-left', drawer.side === 'left');
+    drawerEl.classList.toggle('side-right', drawer.side !== 'left');
+    drawerEl.classList.toggle('collapsed', drawer.collapsed);
+    if (drawer.collapsed) membersCol.classList.remove('cascade');
+
+    const nodes = F.memberView(F.state.board, F.state.members);
+    F.renderDockItems(document, membersCol, nodes, lang, F.state.members);
+
+    tabDots.replaceChildren();
+    for (const d of P.drawerDots(nodes)) {
+      const dot = document.createElement('i');
+      dot.className = `tdot s-${d.state}${d.blink ? ' blink' : ''}`;
+      tabDots.appendChild(dot);
+    }
+    reportHeight();
+  }
+
+  function dispatch(ev) {
+    const next = P.drawerReduce(drawer, ev);
+    const changed = next.collapsed !== drawer.collapsed;
+    const opening = changed && !next.collapsed;
+    const first = ev.type === 'init' && !next.collapsed;
+    drawer = next;
+    if (drawer.collapsed && dock) dock.reset();
+    render();
+    if (opening || first) runCascade();
+    if (changed && ev.type !== 'init') {
+      F.postNative({ type: 'drawerSet', collapsed: drawer.collapsed });
+    }
+  }
+
+  // 原生那边转来的事：开页时的记忆状态、点拉手、鼠标进出拉手、换边。
+  window.FleetDrawer = {
+    init(saved) { dispatch({ type: 'init', collapsed: Boolean(saved?.collapsed), side: saved?.side }); },
+    side(side) { dispatch({ type: 'side', side }); },
+    // 原生说屏幕可见区域有多高：抽屉最多长到这么高，成员再多就在列表里滚。
+    maxHeight(px) {
+      const limit = Math.floor(Number(px) || 0);
+      if (!(limit > 0)) return;
+      drawerEl.style.setProperty('--drawer-max', `${limit}px`);
+      reportHeight();
+    },
+    tabClick() { dispatch({ type: 'tabClick' }); },
+    tabHover(inside) {
+      // 开着的时候拉手条平时不画；鼠标移到这条上才淡入，让人看见点它能把抽屉缩回去。
+      drawerEl.classList.toggle('tab-hover', Boolean(inside));
+      clearTimeout(dwellTimer);
+      dwellTimer = null;
+      if (inside && drawer.collapsed) {
+        dwellTimer = setTimeout(() => dispatch({ type: 'hoverDwell' }), P.HOVER_DWELL_MS);
+      }
+    },
+    // 拖动把手那一条被原生接走了鼠标，网页这边收不到悬停，由原生转过来。
+    gripHover(inside) {
+      drawerEl.classList.toggle('grip-hover', Boolean(inside));
+    },
+  };
+
+  // 点头像就打开这个人的聊天。终端不从这里进。
+  membersCol.addEventListener('click', (ev) => {
+    const item = ev.target && ev.target.closest ? ev.target.closest('.dock-item') : null;
+    if (!item) return;
+    const key = item.dataset.key;
+    if (key) F.postNative({ type: 'openChat', key, name: item.dataset.name });
+  });
+
+  F.state.mode = 'drawer';
+  F.state.onUpdate = () => {
+    render();
+    // 第一次拿到成员、整列从空变有的时候也走一遍入场。
+    if (!drawer.collapsed && !membersCol.classList.contains('cascade') && membersCol.querySelector('.dock-item')) {
+      runCascade();
+    }
+  };
+  render();
+  // 鼠标经过像程序坞一样放大，停一会儿出名字和状态。
+  dock = F.attachDockColumn(membersCol, dockTip);
+  membersCol.addEventListener('scroll', syncScrollFade, { passive: true });
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncScrollFade).observe(membersCol);
+
+  const params = new URLSearchParams(window.location.search);
+  const qBoard = params.get('board');
+  if (qBoard) F.setBoard(qBoard);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>纸飞机演示</title>
+<!-- 本机直接双击打开，不联网。样子用的就是 Starfix 自己那几张样式表。
+     地址后面能加参数直达某个画面：?scene=send|queue1|queue3|queue10|deliver|fail|sam&theme=dark&still=1&busy=1 -->
+<link rel="stylesheet" href="../Sources/FleetApp/Resources/web/fleet.css">
+<link rel="stylesheet" href="../Sources/FleetApp/Resources/web/client.css">
+<link rel="stylesheet" href="../Sources/FleetApp/Resources/web/client-chat.css">
+<link rel="stylesheet" href="../Sources/FleetApp/Resources/web/paper-plane.css">
+<style>
+  html, body { height: 100%; }
+  body.client-page { margin: 0; overflow: hidden; background: var(--side); }
+  .demo { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+
+  /* 上面一排：演示用的开关和场景，不是产品的一部分 */
+  .demo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); background: var(--bar); }
+  .demo-bar .group { display: flex; align-items: center; gap: 6px; }
+  .demo-bar .cap { color: var(--faint); font-size: 11.5px; }
+  .demo-bar button, .demo-bar label {
+    height: 28px; padding: 0 10px; display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--line2); border-radius: 7px; background: var(--card); box-shadow: var(--shadow-1);
+    color: var(--ink2); font: 500 12.5px/1 var(--font); cursor: default; white-space: nowrap;
+  }
+  .demo-bar button:hover, .demo-bar label:hover { background: color-mix(in srgb, var(--card) 92%, var(--ink)); }
+  .demo-bar button.primary { border-color: transparent; background: var(--acc-fill); color: #fff; }
+  .demo-bar input[type="checkbox"] { margin: 0; accent-color: var(--acc-fill); }
+  .demo-bar select { height: 28px; border: 1px solid var(--line2); border-radius: 7px; background: var(--card); color: var(--ink2); font: 500 12.5px var(--font); padding: 0 6px; }
+
+  /* 桌面：中间是 Starfix 主窗口，右边屏幕边上是成员栏 */
+  .desk { position: relative; min-height: 0; display: grid; place-items: center; padding: 22px 96px 22px 28px;
+    background: radial-gradient(120% 90% at 20% 0%, color-mix(in srgb, var(--acc) 9%, var(--side)), var(--side) 62%); }
+  .window { width: min(100%, 980px); height: min(100%, 640px); display: grid; grid-template-columns: 232px minmax(0, 1fr);
+    border-radius: 12px; overflow: hidden; background: var(--win); box-shadow: var(--shadow-pop); }
+  .window .rail { display: flex; flex-direction: column; min-height: 0; padding: 12px 8px; border-right: 1px solid var(--line); background: var(--side); }
+  .window .rail h2 { margin: 2px 8px 8px; color: var(--faint); font: 600 11px/16px var(--font); }
+  .window .chat-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .window .log { flex: 1; min-height: 0; overflow: auto; }
+  .window .mrow { cursor: default; }
+  .window .mrow .tag { margin-left: auto; align-self: center; padding: 0 6px; border-radius: 6px; background: var(--hover); color: var(--sub); font: 500 11px/18px var(--font); }
+  .window .mrow .tag[data-busy="1"] { background: var(--warm-soft); color: var(--warm); }
+  .head-note { margin-left: auto; color: var(--faint); font-size: 12px; }
+
+  /* 成员栏：系统层，永远深色玻璃，平时收在屏幕边外，送达时自己弹出来 */
+  .edge-rail { position: absolute; right: 14px; top: 50%; display: grid; gap: 6px; padding: 8px 7px; border-radius: 999px;
+    background: rgba(18, 19, 23, .82); box-shadow: 0 6px 20px rgba(0, 0, 0, .26), inset 0 0 0 .5px rgba(255, 255, 255, .18);
+    -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px);
+    transform: translate(calc(100% + 22px), -50%); opacity: 0; transition: transform .26s var(--dock-ease), opacity .18s; }
+  .edge-rail.is-out { transform: translate(0, -50%); opacity: 1; }
+  .edge-rail .face { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; color: #1A0F33; font: 650 13px/1 var(--font); }
+  .edge-rail [data-lead="1"] .face { border-radius: 11px; }
+  .edge-hint { position: absolute; right: 0; top: 0; bottom: 0; width: 12px; }
+  @media (prefers-reduced-motion: reduce) { .edge-rail { transition: opacity .18s; } }
+</style>
+</head>
+<body class="client-page">
+<div class="demo">
+  <div class="demo-bar">
+    <div class="group"><span class="cap">外观</span>
+      <button type="button" id="themeBtn">深色</button>
+      <label><input type="checkbox" id="stillBox">减弱动态效果</label>
+    </div>
+    <div class="group"><span class="cap">开关</span>
+      <label><input type="checkbox" id="planesBox" checked>发送动画（纸飞机）</label>
+      <label><input type="checkbox" id="missilesBox" checked>排队飞机互射导弹</label>
+    </div>
+    <div class="group"><span class="cap">对方</span>
+      <label><input type="checkbox" id="busyBox">正在忙（发过去会排队）</label>
+      <select id="recallMode" aria-label="拽回来的结果">
+        <option value="recalled">拽回来：能撤</option>
+        <option value="delivered">拽回来：已经送到</option>
+        <option value="failed">拽回来：没撤成</option>
+      </select>
+    </div>
+    <div class="group"><span class="cap">场景</span>
+      <button type="button" class="primary" data-scene="send">发一条</button>
+      <button type="button" data-scene="queue3">排 3 架</button>
+      <button type="button" data-scene="queue10">排 10 架</button>
+      <button type="button" data-scene="deliver">排队的送达</button>
+      <button type="button" data-scene="fail">发送失败</button>
+      <button type="button" data-scene="sam">书记追回一架</button>
+      <button type="button" data-scene="clear">清空</button>
+    </div>
+  </div>
+
+  <div class="desk" id="desk">
+    <div class="window" id="window">
+      <aside class="rail">
+        <h2>成员</h2>
+        <div class="rail-list" id="membersCol"></div>
+      </aside>
+      <section class="chat-column">
+        <div class="chat-head">
+          <div class="who"><div class="nm"><span id="toName"></span></div><div class="meta" id="toMeta"></div></div>
+          <span class="head-note">点左边的人换收件人 · 排队的飞机能拽进输入框</span>
+        </div>
+        <div class="log" id="chatLog"></div>
+        <div class="composer-wrap">
+          <div class="composer" id="composer">
+            <div class="composer-well">
+              <textarea class="composer-input" id="input" rows="1"></textarea>
+              <div class="cbar">
+                <div class="cright">
+                  <button type="button" class="send-btn" id="sendBtn" aria-label="发送">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m0 0-6 6m6-6 6 6"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="hint"><span>回车发送 · Shift+回车换行</span><span class="note" id="note" role="status"></span></div>
+        </div>
+      </section>
+    </div>
+    <div class="edge-hint" id="edgeHint"></div>
+    <div class="edge-rail" id="edgeRail" aria-label="成员栏"></div>
+  </div>
+</div>
+
+<script src="../Sources/FleetApp/Resources/web/motion.js"></script>
+<script src="../Sources/FleetApp/Resources/web/fleet.js"></script>
+<script src="../Sources/FleetApp/Resources/web/paper-plane-core.js"></script>
+<script src="../Sources/FleetApp/Resources/web/paper-plane.js"></script>
+<script>
+(function () {
+  'use strict';
+  const F = window.Fleet;
+  const P = window.PaperPlane;
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // 假的一队人，名字都是编的。
+  const ROSTER = [
+    { key: 'secretary', role: 'secretary', name: '值班书记', vendor: 'Claude', backend: 'iterm' },
+    { key: 'captain', role: 'captain', main: true, name: '观测舰长', vendor: 'Claude', backend: 'tmux' },
+    { key: 'a', role: 'crew', captain: 'captain', name: '观测员甲', vendor: 'Claude', backend: 'iterm' },
+    { key: 'b', role: 'crew', captain: 'captain', name: '记录员乙', vendor: 'Codex', backend: 'tmux' },
+    { key: 'c', role: 'crew', captain: 'captain', name: '绘图员丙', vendor: 'Codex', backend: 'codex-desktop' },
+  ];
+  const HUES = ['#C4A3FF', '#6BA1FF', '#40DB87', '#F7BA3D', '#FF9D7A'];
+  const SAMPLES = ['先把今晚的观测窗口对一遍', '表格第三列的单位改成毫米', '做完这一步先别提交，等我看', '日志里那条告警帮我查一下来源', '把截图也附上',
+    '跑一遍全套测试再回我', '这个分支先别合', '顺手把说明页补一句', '结果发到回执里', '有拿不准的写请示'];
+  const byKey = new Map(ROSTER.map((m) => [m.key, m]));
+  const sent = [];          // 演示里的「真实排队」：发出去的每一句，按先后
+  let to = 'a';
+  let seq = 0;
+
+  const input = $('input'), sendBtn = $('sendBtn'), composer = $('composer'), note = $('note');
+  const chatLog = $('chatLog'), membersCol = $('membersCol'), edgeRail = $('edgeRail');
+  const busyBox = $('busyBox'), stillBox = $('stillBox');
+
+  // ---------- 左栏成员树、右边成员栏 ----------
+  function paintMembers() {
+    membersCol.replaceChildren();
+    for (const m of ROSTER) {
+      const row = document.createElement('div');
+      row.className = 'mrow' + (m.key === to ? ' selected' : '');
+      row.dataset.key = m.key;
+      const wrap = document.createElement('span');
+      wrap.className = 'av-wrap';
+      wrap.appendChild(F.miniAvatarSvg(document, { name: m.name, mono: m.name.slice(-1), state: 'idle', isCaptain: m.role === 'captain', hasWatermark: false }, 14, 'zh'));
+      const text = document.createElement('div');
+      text.className = 'mt';
+      text.innerHTML = '<div class="mn"></div><div class="ms"></div>';
+      text.querySelector('.mn').textContent = m.name;
+      text.querySelector('.ms').textContent = m.backend === 'codex-desktop' ? 'Codex 桌面版' : `${m.vendor} · ${m.backend}`;
+      row.append(wrap, text);
+      row.addEventListener('click', () => pick(m.key));
+      membersCol.appendChild(row);
+    }
+  }
+  // 换收话人：点左栏那一行，或者点一架排队飞机。
+  function pick(key) {
+    if (!byKey.has(key)) return;
+    to = key;
+    paintMembers();
+    paintHead();
+  }
+  function paintRail() {
+    edgeRail.replaceChildren();
+    ROSTER.forEach((m, i) => {
+      const cell = document.createElement('div');
+      cell.dataset.key = m.key;
+      cell.dataset.lead = m.role === 'captain' ? '1' : '0';
+      const face = document.createElement('div');
+      face.className = 'face';
+      face.textContent = m.name.slice(-1);
+      face.style.background = `linear-gradient(145deg, ${HUES[i % HUES.length]}, color-mix(in srgb, ${HUES[i % HUES.length]} 62%, #1A0F33))`;
+      cell.appendChild(face);
+      edgeRail.appendChild(cell);
+    });
+  }
+  function paintHead() {
+    const m = byKey.get(to);
+    $('toName').textContent = m.name;
+    $('toMeta').textContent = busyBox.checked ? '正在忙 · 发过去会排队' : '闲着 · 发过去直接送达';
+    input.placeholder = `发给 ${m.name}…`;
+  }
+
+  // 成员栏平时收着；鼠标贴到屏幕右边、或者有飞机要飞进来时弹出来，完了照原样收回去。
+  let railHeld = 0, railHover = false;
+  function syncRail() { edgeRail.classList.toggle('is-out', railHeld > 0 || railHover); }
+  $('edgeHint').addEventListener('pointerenter', () => { railHover = true; syncRail(); });
+  edgeRail.addEventListener('pointerleave', () => { railHover = false; syncRail(); });
+  $('desk').addEventListener('pointerleave', () => { railHover = false; syncRail(); });
+
+  // ---------- 纸飞机接进来的全部钩子 ----------
+  const planes = P.create({
+    settings: () => ({ planes: $('planesBox').checked, missiles: $('missilesBox').checked }),
+    reduced: () => stillBox.checked || window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    name: (key) => byKey.get(key)?.name || key,   // 提示牌上写名字
+    openChat: (plane) => pick(plane.to),            // 点一下排队飞机：换到收话人
+    random: params.get('fast') === '1' ? () => 0 : Math.random,   // 截图用：互射不等那么久
+    orbitMs: params.has('orbit') ? Number(params.get('orbit')) : undefined,   // 测试用：发送中绕多久之后停到输入框右上角（默认 20 秒；排队不受限）
+    bounds: (anchor) => anchor.closest('.chat-column').getBoundingClientRect(),   // 只在对话这一栏里飞
+    target(key) {
+      const el = edgeRail.querySelector(`[data-key="${key}"] .face`);
+      if (!el) return null;
+      return {
+        el, glass: true,
+        reveal() { railHeld += 1; syncRail(); return new Promise((resolve) => setTimeout(resolve, stillBox.checked ? 0 : 300)); },
+        release() { railHeld = Math.max(0, railHeld - 1); syncRail(); },
+      };
+    },
+    recallable(plane, queue) {
+      const m = byKey.get(plane.to) || {};
+      return P.recallRule({ status: plane.status, vendor: m.vendor, backend: m.backend, newest: queue[queue.length - 1]?.id === plane.id });
+    },
+    // 演示里的「后端」：真从排队里拿掉，确认拿掉了才把原文还回去。
+    recall(plane) {
+      const mode = $('recallMode').value;
+      return new Promise((resolve) => setTimeout(() => {
+        const item = sent.find((s) => s.id === plane.id);
+        if (mode === 'recalled' && item && item.status === 'queued') { item.status = 'recalled'; mark(item); resolve({ status: 'recalled', text: item.text }); }
+        else if (mode === 'delivered') { if (item) { item.status = 'delivered'; mark(item); } resolve({ status: 'delivered' }); }
+        else resolve({ status: 'failed', reason: '对方输入框里正有字，没敢动' });
+      }, 520));
+    },
+    onRecalled(plane, text) {
+      input.value = input.value ? `${text}\n${input.value}` : text;
+      grow();
+      input.focus();
+      note.textContent = '已撤回，可以改了再发';
+    },
+  });
+  window.demoPlanes = planes;
+  window.demoSent = sent;
+
+  // ---------- 发话 ----------
+  const TAGS = { sending: '发送中…', queued: '已排队，对方这一步做完就看到', 'desktop-queued': '已排队，这轮做完再给他', delivered: '已送达', 'desktop-delivered': '已送到会话', failed: '发送失败', recalled: '已撤回，没发出去' };
+  function mark(item) {
+    const tag = chatLog.querySelector(`[data-id="${item.id}"] .delivery-tag`);
+    if (tag) { tag.className = `delivery-tag ${item.status}`; tag.textContent = TAGS[item.status] || item.status; }
+  }
+  function bubble(item) {
+    const group = document.createElement('div');
+    group.className = 'msg-group g-chat from-owner';
+    group.innerHTML = '<div class="group-body"><div class="group-head"><b>负责人</b><span class="to"></span></div><div class="bubbles"><div class="bubble k-chat has-foot"><div class="b-text"></div><div class="b-foot"><span class="delivery-tag sending"></span></div></div></div></div>';
+    group.querySelector('.to').textContent = `→ ${byKey.get(item.to).name}`;
+    group.querySelector('.bubble').dataset.id = item.id;
+    group.querySelector('.b-text').textContent = item.text;
+    chatLog.appendChild(group);
+    chatLog.scrollTop = chatLog.scrollHeight;
+    mark(item);
+  }
+  function grow() { input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 220)}px`; }
+
+  // outcome 不给就看「对方正在忙」：忙就排队，闲就送达。
+  function send(text, outcome) {
+    const body = String(text || '').trim();
+    if (!body) return null;
+    const m = byKey.get(to);
+    const item = { id: `say-${Date.now()}-${++seq}`, to, text: body, status: 'sending' };
+    sent.push(item);
+    bubble(item);
+    note.textContent = '';
+    planes.launch(item.id, { anchor: composer, from: sendBtn, home: input, to, text: body });
+    const desktop = m.backend.endsWith('-desktop');
+    const result = outcome || (busyBox.checked ? 'queued' : 'delivered');
+    setTimeout(() => {
+      if (item.status !== 'sending') return;
+      item.status = result === 'failed' ? 'failed' : (desktop ? `desktop-${result}` : result);
+      mark(item);
+      planes.status(item.id, item.status);
+      if (result === 'failed') { input.value = body; grow(); note.textContent = '没送到，对方正忙，可以再点一次发送'; }
+    }, 900);
+    return item;
+  }
+  function submit() {
+    if (send(input.value)) { input.value = ''; grow(); }
+  }
+  sendBtn.addEventListener('click', submit);
+  input.addEventListener('input', grow);
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); submit(); }
+  });
+
+  // ---------- 场景 ----------
+  const queuedItems = () => sent.filter((s) => s.status === 'queued' || s.status === 'desktop-queued');
+  const scenes = {
+    send() { send(SAMPLES[seq % SAMPLES.length]); },
+    queue1() { send(SAMPLES[seq % SAMPLES.length], 'queued'); },
+    queue3() { for (let i = 0; i < 3; i += 1) setTimeout(() => send(SAMPLES[seq % SAMPLES.length], 'queued'), i * 650); },
+    queue10() { for (let i = 0; i < 10; i += 1) setTimeout(() => send(SAMPLES[seq % SAMPLES.length], 'queued'), i * 420); },
+    // 对方做完了手上这一步：排队的按先后一条条收走。
+    deliver() {
+      queuedItems().forEach((item, i) => setTimeout(() => {
+        if (!item.status.endsWith('queued')) return;
+        item.status = item.status.replace('queued', 'delivered');
+        mark(item);
+        planes.status(item.id, item.status);
+      }, i * 700));
+    },
+    fail() { send(SAMPLES[seq % SAMPLES.length], 'failed'); },
+    // 书记把一条还在排队的话追回去改：防空导弹从书记那边飞过来。
+    sam() {
+      const item = queuedItems()[0];
+      if (!item) { note.textContent = '现在没有排队的话可追'; return; }
+      item.status = 'recalled';
+      mark(item);
+      planes.shootDown(item.id, { from: membersCol.querySelector('[data-key="secretary"] .av-wrap') });
+    },
+    clear() { planes.clear(); sent.length = 0; chatLog.replaceChildren(); note.textContent = ''; },
+  };
+  for (const button of document.querySelectorAll('[data-scene]')) button.addEventListener('click', () => scenes[button.dataset.scene]());
+  window.demoScene = (name) => scenes[name] && scenes[name]();
+
+  // ---------- 外观、开关 ----------
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    $('themeBtn').textContent = theme === 'dark' ? '浅色' : '深色';
+  }
+  $('themeBtn').addEventListener('click', () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'));
+  for (const id of ['stillBox', 'planesBox', 'missilesBox']) $(id).addEventListener('change', () => planes.refresh());
+  busyBox.addEventListener('change', paintHead);
+
+  setTheme(params.get('theme') === 'dark' ? 'dark' : 'light');
+  stillBox.checked = params.get('still') === '1';
+  busyBox.checked = params.get('busy') === '1';
+  if (params.get('to') && byKey.has(params.get('to'))) to = params.get('to');
+  paintMembers();
+  paintRail();
+  paintHead();
+  if (params.get('scene')) setTimeout(() => window.demoScene(params.get('scene')), 200);
+})();
+</script>
+</body>
+</html>

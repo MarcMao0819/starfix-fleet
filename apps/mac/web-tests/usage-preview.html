@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>额度与 Token · 预览</title>
+  <link rel="stylesheet" href="../Sources/FleetApp/Resources/web/fleet.css">
+  <link rel="stylesheet" href="../Sources/FleetApp/Resources/web/usage.css">
+  <style>
+    body { overflow: auto; }
+    main { max-width: 1000px; margin: 0 auto; padding: 24px 20px; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; }
+    h1 { margin: 0; font-size: 21px; }
+    button { padding: 5px 10px; border: 1px solid var(--stroke); border-radius: 7px; background: var(--bg); cursor: pointer; }
+    #panels { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; gap: 16px; }
+    @media (max-width: 760px) { #panels { grid-template-columns: minmax(0, 1fr); } }
+  </style>
+  <script src="../Sources/FleetApp/Resources/web/usage.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="title">额度与 Token</h1>
+      <button id="language" type="button" lang="en">English</button>
+    </header>
+    <p id="status" role="status"></p>
+    <div id="panels">
+      <div id="quota"></div>
+      <div id="tokens"></div>
+    </div>
+  </main>
+  <script>
+    window.addEventListener('DOMContentLoaded', async () => {
+      const byId = (id) => document.getElementById(id);
+      const demo = '../../../scripts/fleet-board/demo/';
+      let quota, tokens;
+      let lang = 'zh';
+      const display = () => {
+        const en = lang === 'en';
+        document.documentElement.lang = lang;
+        byId('title').textContent = en ? 'Quota & Tokens' : '额度与 Token';
+        byId('language').textContent = en ? '中文' : 'English';
+        byId('language').lang = en ? 'zh' : 'en';
+        if (!tokens) {
+          byId('status').textContent = en
+            ? 'Serve the repository root with a local HTTP server to load demo data.'
+            : '请从仓库根目录启动本机 HTTP 服务以读取演示数据。';
+          return;
+        }
+        byId('status').hidden = true;
+        FleetUsage.renderQuota(byId('quota'), quota, lang);
+        FleetUsage.renderTokens(byId('tokens'), tokens, lang, tokens.now);
+      };
+      byId('language').addEventListener('click', () => {
+        lang = lang === 'en' ? 'zh' : 'en';
+        display();
+      });
+      const read = async (name) => {
+        const response = await fetch(demo + name + '.json');
+        if (!response.ok) throw new Error('Demo data unavailable');
+        return response.json();
+      };
+      try {
+        [quota, tokens] = await Promise.all([read('quota'), read('tokens')]);
+      } catch {
+        tokens = null;
+      }
+      display();
+    });
+  </script>
+</body>
+</html>

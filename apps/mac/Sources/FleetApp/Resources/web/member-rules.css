@@ -1,0 +1,43 @@
+.member-rules {
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 58%;
+  overflow: auto;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+}
+.member-rules summary { cursor: pointer; font-weight: 600; }
+.rules-layer { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.rules-layer code { display: block; overflow-wrap: anywhere; color: var(--sub); font-size: 11px; }
+.rules-layer.missing { color: var(--sub); }
+.rules-count, .rules-case small { margin-inline-start: 8px; color: var(--sub); }
+.rules-case { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-block-start: 6px; }
+.rules-case span { overflow-wrap: anywhere; }
+.rules-case .btn { margin-inline-start: auto; }
+.rules-warning { width: fit-content; margin: 6px 0 0; border-radius: 4px; background: #ffdf87; color: #513b08; padding: 3px 7px; }
+.rules-confirm {
+  position: fixed; inset: 0; margin: auto; max-height: 80vh; width: min(420px, 85vw);
+  box-sizing: border-box; padding: 20px; border: 1px solid var(--line);
+  border-radius: 12px; background: var(--card); color: var(--ink); overflow-wrap: anywhere;
+}
+.rules-confirm::backdrop { background: rgb(0 0 0 / 32%); }
+.rules-confirm h3 { margin-top: 0; }
+.rules-confirm blockquote { margin: 8px 0 16px; padding-inline-start: 12px; border-inline-start: 2px solid var(--line); }
+.rules-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.rules-status { margin: 6px 0; }
+@media (max-width: 719px) {
+  body.client-page:not(.sidebar-dock) .cap-crew:popover-open .cap-cell.open > .cap-crew { display: block; padding-inline-start: 32px; }
+  body.client-page:not(.sidebar-dock) #membersCol .cap-crew:popover-open .cap-cell:not(.open) > .lead .cap-need:is(.asking,.blocked) {
+    display:block !important;
+  }
+  #membersCol .cap-crew:popover-open .mrow[data-depth] { position:relative; padding-inline-start:22px; }
+  body.client-page:not(.sidebar-dock) #membersCol .cap-crew:popover-open .lead[data-depth] .cap-chev {
+    display:grid !important; position:absolute; inset-inline-start:2px;
+  }
+}
+
+#newMemberParent { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+#newMemberParent label:not([hidden]) { display: grid; gap: 4px; }
+#newMemberParent select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 4px; }

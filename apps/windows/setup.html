@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>在 Windows 使用 Starfix</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f6;color:#202b29;font:16px/1.7 system-ui,"Microsoft YaHei",sans-serif}main{max-width:830px;margin:auto;padding:36px 24px 54px}
+h1{font-size:clamp(27px,5vw,39px);line-height:1.2;margin:0 0 12px}h2{font-size:21px;line-height:1.4;margin:0 0 8px}section{background:white;border:1px solid #d7dfda;border-radius:12px;padding:18px 22px;margin:14px 0}
+p{margin:7px 0}a{color:#145c50}code,pre{font:0.9em/1.55 ui-monospace,Consolas,monospace;overflow-wrap:anywhere}pre{background:#f0f4f1;padding:10px 12px;border-radius:6px;white-space:pre-wrap}.ok{color:#235c48;font-weight:600}summary{cursor:pointer;color:#145c50}img{display:block;max-width:100%;height:auto} @media print{section{break-inside:avoid}main{padding:0}body{background:white}}
+</style><main>
+<h1>在 Windows 使用 Starfix</h1>
+<p><a href="#local">只用这一台</a>　·　<a href="#remote">还要管旁边那台</a></p>
+<h2 id="local">只用这一台</h2>
+<p>Starfix 和舰员都在你面前这台电脑上。本机可以直接发话，无须配置 SSH 或配对。</p>
+<section><h2>1　装好 WezTerm、Python 和舰员</h2>
+<p>下载 WezTerm 的 Windows 稳定版安装器，按默认选项安装。安装 Python 3.9 或更高版本。传统安装器勾选 <b>Add python.exe to PATH</b>；使用 Python install manager 时，在新开的 PowerShell 输入 <code>python --version</code> 检查。还需要 Windows x64 和桌面版 Microsoft Edge。</p>
+<p>安装并登录你要用的原生 Claude Code 或 Codex。在新的 PowerShell 输入 <code>where.exe claude.exe</code> 或 <code>where.exe codex.exe</code>。</p>
+<p class="ok">完成后，WezTerm 能打开，Python 显示版本号，所选舰员能找到可执行文件。</p>
+<p><a href="https://wezterm.org/install/windows.html">WezTerm 下载</a> · <a href="https://www.python.org/downloads/windows/">Python 下载</a> · <a href="https://docs.python.org/3/using/windows.html">Python 安装帮助</a></p></section>
+<section><h2>2　解压，双击 Starfix.exe</h2>
+<p>右键 <b>Starfix-windows-x64.zip → 全部解压</b>。打开解压出的 <b>Fleet</b> 文件夹，双击 <b>Starfix.exe</b>。第一次问「先认一下书记」时，可以点「稍后再说」。</p>
+<p class="ok">看到 Starfix 指挥台，左边有「打开舰员终端」「添加远程主机…」和「远程发话权限」。这时就能用本机功能。</p></section>
+<section><h2>3　每个窗格开一位舰员</h2>
+<p>点左下方「打开舰员终端」，或双击包里的 <b>打开舰员终端.cmd</b>。在打开的 WezTerm 输入 <code>claude</code> 或 <code>codex</code>。登录或确认工作目录后，先说一句话。另一位舰员再开一个窗格。</p>
+<p>启动器会自动识别当前窗格和会话号。如果从空白 WezTerm PowerShell 开始，也可进入解压后的 Fleet 目录，用下面任一条同时登记并启动。第二条会把新会话登记为书记。</p>
+<pre>.\join.cmd --role crew --name 文档核对 claude
+.\join.cmd --role secretary --name 书记 codex</pre>
+<p>已经启动的舰员可在自己的会话中执行 <code>join.cmd --role crew --name 文档核对</code>，看到 <code>OK join</code> 和自己的成员键。若舰员沙箱无法访问窗格或舰队目录，使用上面的启动登记方式。舰长用 <code>--role captain</code>；舰员要归到某位舰长，可在程序名 claude 或 codex 前加 <code>--captain 舰长成员键</code>。如果找不到命令，用包内 <code>join.cmd</code> 的完整路径。PowerShell 执行带空格路径时，在引号前加 <code>&amp;</code>。</p>
+<p class="ok">左栏出现成员及忙闲状态。Codex 的提示框下方能看到会话号，首次识别可能要等一轮刷新，约一分钟。关闭后再用 <code>claude --resume 会话号</code> 或 <code>codex resume 会话号</code> 从同一启动器恢复，原名字和角色继续使用。</p></section>
+<section><h2>4　看对话、发话、处理事项和日报</h2>
+<p>点成员名字，能看当前对话。在下面输入一句话，按回车发送，Shift+回车换行。正在工作时可排队；遇到权限框，请回 WezTerm 亲自确认。已有草稿时，Starfix 会保留草稿并提示本次投递结果。</p>
+<p>点左栏「负责人」看待答问题、提醒和手上的事，点「书记日报」看当日或往期日报。已有事项看板可点「导入事项」选 JSON 文件。书记登记后，可以直接在日报下面回话。</p>
+<details><summary>舰员从哪里提题、书记把日报交到哪里？</summary><p>让舰员在自己的会话运行包内命令，例如 <code>python "解压目录\Fleet\scripts\fleet-matter.py" ask "先核哪份清单？" --option 今天的 --option 昨天的</code>。日报按本机日期存入 <code>%LOCALAPPDATA%\Starfix\fleet\reports\YYYY-MM-DD.json</code>。最小内容为 <code>{"summary":"今天已核完清单","tomorrow":["复核差异"]}</code>。第一次使用先建立 reports 文件夹。</p></details>
+<p class="ok">能看到发话结果、成员回复和已保存的事项。只有收到书记交的日报后才会出现正文。</p>
+<h2 id="remote">还要管旁边那台</h2>
+<p>下面把你坐着的这台叫「指挥台」，跑远程舰员的那台叫「对方」。两台都先完成上面的本机步骤。对方本机一直可以独立工作。</p>
+<section><h2>5　对方打开 OpenSSH，放入指挥台的公钥</h2>
+<p>对方在 Windows 开始菜单搜「可选功能」，点「查看功能」或「添加功能」，安装 <b>OpenSSH 服务器</b>。指挥台及对方都需要 <b>OpenSSH 客户端</b>。对方在管理员 PowerShell 逐行运行：</p>
+<pre>Start-Service sshd
+Set-Service sshd -StartupType Automatic
+Get-Service sshd
+ssh-keygen -lf "$env:ProgramData\ssh\ssh_host_ed25519_key.pub"</pre>
+<p>看到 <b>Running</b> 后，记下最后的主机 SHA256 指纹。对方点 Starfix 的「远程发话权限」记下<b>看板端口</b>。在 PowerShell 输入 <code>$env:USERNAME</code> 查本地账号，<code>ipconfig</code> 查正在使用的网络地址。</p>
+<p>在指挥台 PowerShell 查看并复制自己的 <b>公钥</b>。已有密钥时使用现有文件；尚无密钥时，先运行 <code>ssh-keygen -t ed25519</code> 并为新钥匙选择空闲文件名。以下以 id_ed25519 为例：</p>
+<pre>Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | Set-Clipboard
+ssh-keygen -lf "$env:USERPROFILE\.ssh\id_ed25519.pub"</pre>
+<p>对方普通账号把整行公钥追加到 <code>%USERPROFILE%\.ssh\authorized_keys</code>，需要时先建立 .ssh 文件夹。管理员组账号通常放在 <code>%ProgramData%\ssh\administrators_authorized_keys</code>，按微软说明限制文件权限。文件名没有 .txt 后缀。私钥留在指挥台。</p>
+<p>在指挥台运行下列命令，将「账号@地址」换为对方实际值。首次提示时核对对方刚记下的主机指纹，再输入 yes。后续窗口使用同一把钥匙。加密私钥先用 <code>ssh-add</code> 加入本机 ssh-agent，并保留配套的 .pub 文件。</p>
+<pre>ssh -o IdentitiesOnly=yes -o HostKeyAlgorithms=ssh-ed25519 -i "$env:USERPROFILE\.ssh\id_ed25519" 账号@地址 whoami</pre>
+<p class="ok">指挥台显示对方的账号并返回命令行。如果对方修改过 SSH 端口，在 ssh 命令加 <code>-p 端口</code>，下一步填写相同值。</p>
+<p><a href="https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_install_firstuse">微软 OpenSSH 安装及防火墙设置</a> · <a href="https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement">公钥位置和管理员权限</a></p></section>
+<section><h2>6　添加对方，由对方决定能否发话</h2>
+<p>在指挥台左栏点「添加远程主机…」，分别填地址、Windows 账号、SSH 端口、<b>对方窗口显示的看板端口</b>、本机私钥的完整路径和这台指挥台的称呼。私钥路径填不带 .pub 的文件。在本机 PowerShell 运行 <code>(Resolve-Path "$env:USERPROFILE\.ssh\id_ed25519").Path</code> 即可取得完整路径。点「保存并连接」，展开对方主机，点一位舰员。</p>
+<p>对方打开「远程发话权限」，核对称呼和<b>指挥台公钥指纹</b>，点「允许」，再点「打开发话 → 打开」。回到指挥台，关掉该成员对话再点开，输入框就会出现。</p>
+<p class="ok">同一窗口分别列出「本机」和对方「账号@地址」。给远程舰员发话时，对方窗口的「最近的发话」能查到结果。</p>
+<p>指挥台点「断开」结束连接，点「移除」删除保存的主机。对方点「远程发话已开 → 全关」可停掉所有远程发话，或在「已允许的电脑」中单独「撤掉」。这样本机仍能发话。关闭指挥台会停止该实例的看板；下次连接前再看一眼对方端口，若已变，在指挥台移除旧条目后重新添加。要同时撤掉 SSH 登录，对方还要删除对应公钥。</p></section>
+</main></html>

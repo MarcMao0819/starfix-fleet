@@ -1,0 +1,23 @@
+#!/bin/bash
+set -eu
+. "$(dirname "$0")/session.sh"
+[ -d "$app" ] || exit 0
+# Check the actual bundle path so a backup with the same identifier stays open.
+as_console_user /usr/bin/osascript -l JavaScript - "$app" <<'JXA' || true
+ObjC.import('AppKit')
+function run(args) {
+    const running = $.NSWorkspace.sharedWorkspace.runningApplications
+    const targets = []
+    for (let i = 0; i < running.count; i++) {
+        const app = running.objectAtIndex(i)
+        if (ObjC.unwrap(app.bundleURL.path) === args[0]) targets.push(app)
+    }
+    const deadline = Date.now() + 10000
+    for (const app of targets) app.terminate
+    while (targets.some(app => !app.terminated) && Date.now() < deadline) {
+        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1))
+    }
+    if (targets.some(app => !app.terminated)) console.log('旧版仍在运行。安装完成后请退出并重新打开 Starfix。')
+}
+JXA
+exit 0

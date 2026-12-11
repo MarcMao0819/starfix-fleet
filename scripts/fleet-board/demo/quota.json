@@ -1,0 +1,6 @@
+[
+  {"name": "Claude", "week": 67, "short": 41, "reset": "Fri 18:00", "note": "Demo account"},
+  {"name": "Codex", "week": 84, "short": 95, "reset": "Thu 09:30", "note": "Demo account"},
+  {"name": "Cursor", "week": 96, "short": null, "reset": "Mon 12:00", "note": "Weekly limit"},
+  {"name": "OpenCode", "week": 29, "short": 80, "reset": "Fri 08:00", "note": ""}
+]

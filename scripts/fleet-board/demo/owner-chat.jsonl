@@ -1,0 +1,3 @@
+{"ts": "<日期> 09:05:00", "from": "负责人", "to": "舰长", "text": "今天先把超期未还的标记做完，有拿不准的进决策面板。", "text_en": "Finish marking overdue check-outs today, and put anything uncertain onto the decision panel."}
+{"ts": "<日期> 09:06:00", "from": "舰长", "to": "负责人", "text": "收到，T-A2 已派给舰员甲施工，待定事项一律进面板。", "text_en": "Got it. T-A2 is dispatched to Crew A, and every open item goes on the decision panel."}
+{"ts": "<日期> 10:15:00", "from": "舰长", "to": "负责人", "text": "舰员丙在 T-C1 卡在演练数据删除范围，已挂上 Q-A 等你拍板。", "text_en": "Crew C is waiting on a decision on T-C1 over the drill data delete scope; Q-A is on the panel waiting on the Owner."}

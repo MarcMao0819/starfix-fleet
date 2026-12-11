@@ -1,0 +1,24 @@
+{
+  "captain": {
+    "name": "主舰长",
+    "backend": "tmux",
+    "cmd": "claude",
+    "role": "captain",
+    "main": true
+  },
+  "review-lead": {
+    "name": "复审舰长",
+    "backend": "tmux",
+    "cmd": "codex",
+    "role": "captain"
+  },
+  "review-worker": {
+    "name": "复审舰员",
+    "backend": "tmux",
+    "cmd": "codex",
+    "role": "crew",
+    "captain": "review-lead",
+    "cwd": ".",
+    "brief": "核对变更和测试结果"
+  }
+}

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>成员对话预览</title>
+  <link rel="stylesheet" href="../Sources/FleetApp/Resources/web/fleet.css">
+  <link rel="stylesheet" href="../Sources/FleetApp/Resources/web/icons.css">
+  <link rel="stylesheet" href="../Sources/FleetApp/Resources/web/chat.css">
+  <style>
+    body {
+      margin: 0;
+      min-height: 100dvh;
+      display: grid;
+      place-items: center;
+      background: var(--lane);
+      color: var(--ink);
+      font-family: system-ui, sans-serif;
+    }
+    main {
+      width: min(56rem, 100vw);
+      height: min(50rem, 100dvh);
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      background: var(--canvas);
+      border: 1px solid var(--stroke);
+      border-radius: 0.9rem;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    header, form { display: flex; align-items: center; gap: 0.8rem; padding: 0.8rem clamp(1rem, 4vw, 3rem); }
+    header { justify-content: space-between; border-bottom: 1px solid var(--stroke); }
+    h1 { margin: 0; font-size: 1.1rem; }
+    nav { display: flex; gap: 0.65rem; }
+    nav a { color: var(--acc); }
+    nav [aria-current] { color: var(--ink); font-weight: 650; }
+    form { align-items: end; border-top: 1px solid var(--stroke); }
+    textarea, form button {
+      border: 1px solid var(--stroke);
+      border-radius: 0.6rem;
+      padding: 0.55rem 0.75rem;
+      color: var(--ink);
+      font: inherit;
+    }
+    textarea { flex: 1; min-width: 0; resize: vertical; background: var(--bg); }
+    form button { background: var(--accbg); cursor: pointer; }
+    @media (max-width: 56rem) {
+      main { width: 100%; border-radius: 0; border-inline: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1 id="title">观测员 · 对话预览</h1>
+      <nav aria-label="Language">
+        <a id="zh" href="?lang=zh">中文</a>
+        <a id="en" href="?lang=en">English</a>
+      </nav>
+    </header>
+    <section id="transcript" aria-labelledby="title" tabindex="0"></section>
+    <form>
+      <textarea rows="2" aria-label="输入演示消息" placeholder="输入演示消息"></textarea>
+      <button type="submit">回显</button>
+    </form>
+  </main>
+  <script type="module">
+    import { renderTranscript, appendMessages, configureTranscript, setTranscriptActivity }
+      from '../Sources/FleetApp/Resources/web/chat.js';
+    const lang = new URLSearchParams(location.search).get('lang') === 'en' ? 'en' : 'zh';
+    const transcript = document.querySelector('#transcript');
+    const form = document.querySelector('form');
+    const input = form.querySelector('textarea');
+    document.documentElement.lang = lang;
+    document.getElementById(lang).setAttribute('aria-current', 'page');
+    if (lang === 'en') {
+      document.title = 'Member chat preview';
+      document.querySelector('#title').textContent = 'Observer · Chat preview';
+      input.placeholder = 'Enter a sample message';
+      input.setAttribute('aria-label', input.placeholder);
+      form.querySelector('button').textContent = 'Echo';
+    }
+    renderTranscript(transcript, [], lang);
+    try {
+      const response = await fetch('./fixtures/chat-' + lang + '.json');
+      if (!response.ok) throw new Error('Fixture unavailable');
+      const sample = await response.json();
+      configureTranscript(transcript, {
+        before: 'sample-history',
+        loadBefore: async () => ({ messages: sample.earlier, before: null }),
+      }, lang);
+      renderTranscript(transcript, sample.messages, lang);
+      setTranscriptActivity(transcript, { member: 'observer', working: true, usage: sample.usage }, lang);
+    } catch {
+      configureTranscript(transcript, { reason: lang === 'en' ? 'Could not load sample' : '无法加载演示对话' }, lang);
+    }
+
+    let sent = 0;
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!input.value.trim()) return;
+      appendMessages(transcript, [{ id: 'echo-' + ++sent, role: 'user', type: 'text', text: input.value }], lang);
+      input.value = '';
+      input.focus();
+    });
+  </script>
+</body>
+</html>

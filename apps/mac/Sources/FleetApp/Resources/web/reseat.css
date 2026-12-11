@@ -1,0 +1,21 @@
+.seat-member, .seat-panel { color: var(--ink); font-size: 13px; }
+.seat-member { flex: 0 1 auto; overflow: auto; max-height: 36%; padding: 4px 16px 8px; border-bottom: 1px solid var(--line); }
+.seat-controls, .seat-entry label { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.seat-badge { display: inline-block; border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; font-size: 11px; white-space: nowrap; }
+.seat-panel { margin-top: 12px; border-top: 1px solid var(--line); }
+.seat-panel h3 { font-size: 14px; margin: 10px 0 6px; }
+.seat-list { max-height: 26vh; overflow-y: auto; }
+.seat-entry { padding-block: 5px; border-bottom: 1px solid var(--line); }
+.seat-entry label { cursor: pointer; overflow-wrap: anywhere; }
+.seat-entry .seat-badge { margin-inline-start: auto; }
+.seat-entry input { margin: 0; }
+.seat-reason { color: var(--sub); }
+.seat-panel .seat-controls { margin-top: 10px; }
+.seat-controls select { font: inherit; background: var(--card); color: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 3px; }
+.seat-result { display: grid; gap: 3px; padding-block: 5px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.seat-results { margin-top: 8px; font-size: 12px; }
+.seat-results p { margin: 6px 0; }
+.seat-confirm ul { padding-inline-start: 20px; max-height: 40vh; overflow: auto; }
+.rail-seat { font-size: 10px; font-weight: 500; color: var(--sub); margin-inline-start: 5px; white-space: nowrap; }
+body.sidebar-dock .legacy-seat { display: none; }
+body.client-page .seat-controls .btn:disabled { opacity: .48; cursor: default; box-shadow: none; }

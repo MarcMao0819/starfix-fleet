@@ -1,0 +1,111 @@
+{
+  "idle": [
+    "────────────────────────",
+    "❯ \u001b[7m \u001b[0m",
+    "────────────────────────",
+    "  ⏸ manual mode on · ? for shortcuts"
+  ],
+  "working": [
+    "────────────────────────",
+    "❯ \u001b[7m \u001b[0m",
+    "────────────────────────",
+    "  ⏸ manual mode on · esc to interrupt"
+  ],
+  "permission": [
+    "────────────────────────",
+    " Bash command",
+    " Tip: auto mode handles these prompts for you — choose \"switch to auto mode\" below",
+    " Sleep 60 seconds then create tool-finished file",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " sleep 60 && touch tool-finished",
+    "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and always allow access to /tmp/sample from this project",
+    "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+    "   4. No",
+    "",
+    " Esc to cancel · Tab to amend"
+  ],
+  "menu": [
+    "────────────────────────",
+    "❯ /\u001b[7m \u001b[0m",
+    "────────────────────────",
+    "  ❯ /add-dir                    Add a working directory",
+    "    /advisor                    Let Claude consult a stronger model at key moments",
+    "    /artifacts                  Browse your published and shared artifacts",
+    "    /auto-mode-setup            Teach auto mode about your environment",
+    "    /autocompact                Set how full the context gets before auto-summarizing",
+    "    /autofix-pr                 Monitor and autofix any issues with the current PR",
+    "    /background                 Send this session to the background and free the terminal"
+  ],
+  "queue-two": [
+    "❯ Reply FIRST after the FIFO.",
+    "",
+    "❯ Reply SECOND after the FIFO.",
+    "  ⎿  Queued · ctrl+x ctrl+s to send now",
+    "",
+    "✻ Wibbling… (23s · ↓ 233 tokens)",
+    "  ⎿  Tip: Start small, ask Claude for a plan, and check its edits",
+    "",
+    "────────────────────────",
+    "❯ \u001b[7mP\u001b[0mress up to edit queued messages",
+    "────────────────────────",
+    "  ⏸ manual mode on · 1 shell · esc to interrupt · ↓ to manage"
+  ],
+  "rate": [
+    "\u001b[38;5;220m\u001b[49m⏺\u001b[39m \u001b[38;5;220mAPI Error: Request rejected (429) · usage limit reached\u001b[39m",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "\u001b[38;5;244m────────────────────────",
+    "\u001b[39m❯ \u001b[7mR\u001b[0;2mesend your message to try again\u001b[0m",
+    "\u001b[38;5;244m────────────────────────",
+    "\u001b[39m  \u001b[38;5;220m⏵⏵ auto mode on\u001b[38;5;246m (shift+tab to cycle)\u001b[39m"
+  ],
+  "codex-idle": [
+    "\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m",
+    "",
+    "  GPT-6.2-Sol default fast · /tmp/sample · GPT-6.2-Sol · Context 100% left · Context …",
+    "  \u001b[1m←\u001b[0m for agents · \u001b[1m?\u001b[0m for shortcuts"
+  ],
+  "codex-draft": [
+    "\u001b[1m›\u001b[0m Draft sample",
+    "",
+    "  GPT-6.2-Sol high fast · /tmp/sample · GPT-6.2-Sol · Context 98% left · Context 2% u…",
+    "                                                                                     ⚠ 1 warning · \u001b[1mf2\u001b[0m to view"
+  ],
+  "codex-working": [
+    "• \u001b[2mStarting MCP servers (7/9): sample (0s • \u001b[0;1mesc\u001b[0;2m to interrupt)\u001b[0m",
+    "",
+    "",
+    "\u001b[1m›\u001b[0m \u001b[2mAsk Codex to do anything\u001b[0m",
+    "",
+    "  GPT-6.2-Sol high fast · /tmp/sample · GPT-6.2-Sol · Context 100% left · Context 0% …",
+    "  \u001b[1m←\u001b[0m for agents · \u001b[1m?\u001b[0m for shortcuts                                                     ⚠ 1 warning · \u001b[1mf2\u001b[0m to view"
+  ],
+  "resume-notice": [
+    "────────────────────────",
+    "❯ ",
+    "────────────────────────",
+    "Not loaded: a custom /ship. Rename it, then restart. Claude Code has a built-in command of that name"
+  ],
+  "claude-clear-picker": [
+    "────────────────────────",
+    "❯ /clear\u001b[7m \u001b[0m",
+    "────────────────────────",
+    "  ❯ /clear                      Start a new session with empty context; loops…"
+  ]
+}

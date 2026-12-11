@@ -1,0 +1,107 @@
+{
+  "earlier": [
+    {
+      "id": "en-1",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "Pick a name for the observatory."
+    },
+    {
+      "id": "en-2",
+      "time": null,
+      "role": "assistant",
+      "type": "text",
+      "text": "Let’s call it **North Window**. The observation point is on the north sill."
+    }
+  ],
+  "messages": [
+    {
+      "id": "en-3",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "Put tonight’s observation plan on one page. Check the equipment list and give me a log template I can copy."
+    },
+    {
+      "id": "en-4",
+      "time": null,
+      "role": "tool",
+      "type": "tool_call",
+      "text": "",
+      "tool": {
+        "call_id": "sample-read",
+        "name": "Read",
+        "summary": "Read equipment.md",
+        "status": "pending",
+        "preview": ""
+      }
+    },
+    {
+      "id": "en-5",
+      "time": null,
+      "role": "tool",
+      "type": "tool_result",
+      "text": "",
+      "tool": {
+        "call_id": "sample-read",
+        "name": "Read",
+        "summary": "Read equipment.md",
+        "status": "ok",
+        "preview": "binoculars\ntripod\nred torch"
+      }
+    },
+    {
+      "id": "en-6",
+      "time": null,
+      "role": "tool",
+      "type": "tool_call",
+      "text": "",
+      "tool": {
+        "call_id": "sample-check",
+        "name": "Shell",
+        "summary": "Run ls logs",
+        "status": "pending",
+        "preview": ""
+      }
+    },
+    {
+      "id": "en-7",
+      "time": null,
+      "role": "tool",
+      "type": "tool_result",
+      "text": "",
+      "tool": {
+        "call_id": "sample-check",
+        "name": "Shell",
+        "summary": "Run ls logs",
+        "status": "failed",
+        "preview": "ls: logs: No such file or directory"
+      }
+    },
+    {
+      "id": "en-8",
+      "time": null,
+      "role": "assistant",
+      "type": "text",
+      "text": "## North Window observing plan\n\nBring the **binoculars** and tripod. Set the red torch to its lowest level before heading out.\n\n- Set up the tripod by the window\n- Record `sky` and `visibility`\n\n| When | What to observe |\n| --- | --- |\n| Dusk | Check cloud cover |\n| Late night | Record visibility |\n\n> Let your eyes adjust before taking notes.\n\n```text\nsky: clear\nvisibility: good\n```"
+    },
+    {
+      "id": "en-9",
+      "time": null,
+      "role": "user",
+      "type": "text",
+      "text": "Add a line for changes in the weather."
+    }
+  ],
+  "usage": {
+    "tokens": {
+      "live": [
+        {
+          "member": "observer",
+          "verb": "Updating the log template"
+        }
+      ]
+    }
+  }
+}

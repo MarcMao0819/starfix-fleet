@@ -1,0 +1,40 @@
+{
+  "_说明": [
+    "本文件是合成示例。实际状态文件的位置由 TASK_ACTIVATOR_JSON 指定。"
+  ],
+  "tasks": [
+    {
+      "id": "sample-task",
+      "title": "校对示例文档的目录",
+      "status": "待开工",
+      "owner": "sample-crew",
+      "book": "tasks/sample.md",
+      "receipt": "receipts/sample.md",
+      "worktree": "worktrees/sample",
+      "blocker": "等待示例问题答复",
+      "note": "",
+      "created": "<日期> 09:00",
+      "updated": "<日期> 09:00",
+      "history": [
+        [
+          "<日期> 09:00",
+          "待开工",
+          "已登记示例任务"
+        ]
+      ]
+    }
+  ],
+  "decisions": [
+    {
+      "qid": "sample-question",
+      "question": "目录是否包含附录？",
+      "tasks": [
+        "sample-task"
+      ],
+      "who": "Owner",
+      "answer": null,
+      "asked_at": "<日期> 09:00",
+      "answered_at": null
+    }
+  ]
+}

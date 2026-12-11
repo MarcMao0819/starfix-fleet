@@ -1,0 +1,400 @@
+{
+  "entries": [
+    {
+      "build": 2010,
+      "zh": [
+        "跟上新版 Codex 命令行（0.175）换了的输入框底栏：空闲舰员的空输入框不再被当成「有草稿」，话照常投进去；舰员忙时，投的话会按 Tab 排进它的队列，核到排上了才算送到。旧版 0.171 照旧能用。",
+        "管家给 Codex 舰员清完会话后，新版发「/status」会弹出一个面板。现在管家会切到会话页读出新会话号、关掉面板，再投读卡那句，不会再清完就接不上、把排着的单丢了。",
+        "Codex、GLM 舰员开窗带的四个「关掉操作电脑和浏览器插件」参数，Starfix 现在认得：这类窗能绑上会话号，自动交接、开机续回、搬进 tmux 都接得上，续接时四个参数原样保留。在 Fleet 里新建 Codex、GLM 成员也自动带上这四个参数。"
+      ],
+      "en": [
+        "Keeps up with the new Codex CLI (0.175) input footer: an idle crew member's empty input box is no longer mistaken for a draft, so messages are delivered again; when the member is busy, the message is queued with Tab and only counted as delivered once it shows up in the queue. Codex 0.171 still works as before.",
+        "After the steward clears a Codex crew session, the new version's \"/status\" opens a panel. The steward now switches to the session page, reads the new session ID, closes the panel and then sends the read-the-handoff line, so the new session no longer loses the handoff or its queued work.",
+        "Starfix now accepts the four options that Codex and GLM crew windows are started with to turn off the computer-use and browser plugins: such windows bind their session ID, so auto handoff, restore after restart and moving into tmux work, and resuming keeps all four options. New Codex and GLM members created in Fleet get the four options automatically."
+      ]
+    },
+    {
+      "build": 1997,
+      "zh": [
+        "聊天室发给正在干活的 Claude 舰长的话，不再一直挂「排队中」。成员忙时，话会先排进它自己的输入队列，干完这一轮顺带收下；以前这一路从来没算成「已送达」，现在会话记录里排队编号、送达编号和原文对得上，就记成已送达。",
+        "这样的话就算排队超过两小时、已经转成「未确认」，之后在会话记录里看到被收下，也会补记成已送达。",
+        "新增补结算工具 scripts/fleet-repair-claude-queue.py：对以前卡在「排队中」或「未确认」、但其实已被收下的话，用同一套判定补记成已送达。默认只预览，加 --apply 才写。"
+      ],
+      "en": [
+        "Messages sent from the chat room to a Claude captain that is busy no longer stay \"queued\" forever. When a member is busy, the message waits in its own input queue and is taken in during the current turn; that path was never counted as delivered before. It is now marked delivered when the queue ID, delivery ID and text match in the session record.",
+        "Even if such a message has waited more than two hours and turned \"unconfirmed\", it is still marked delivered once the session record shows it was taken in.",
+        "New repair tool scripts/fleet-repair-claude-queue.py: re-checks messages stuck as \"queued\" or \"unconfirmed\" that were in fact taken in, using the same rules, and marks them delivered. It only previews by default; pass --apply to write."
+      ]
+    },
+    {
+      "build": 1993,
+      "zh": [
+        "交接时多一步：写交接卡要先把「在飞的」每件登进或刷进 Fleet 事项，再回 HANDOFF-READY。没登的，管家只提醒一次，最多再等 3 分钟照常清会话，不会卡住。",
+        "新会话的读卡通知里会列出这位成员名下还没结的事项；成员自己也能跑 fleet-matter.py mine 随时看。",
+        "答过的题、自己名下的提醒，现在都能用 close 结掉，结了就不再挂在看板上；答过的答案照旧看得到。",
+        "交接通知被记成「没确认」，但其实已经排在成员的输入队列里或进了会话记录的，管家算它送到，照常往下走，不再停下来等人。",
+        "书记那边的老管家还在管这个座位（10 分钟内有心跳）时，通用管家不再抢着发交接通知；已经发了又让开的，会补一句「交接取消」，让成员接着干手上的活。"
+      ],
+      "en": [
+        "Handoff has one more step: before replying HANDOFF-READY, a member logs or refreshes each in-flight item from the handoff card in Fleet matters. If nothing was logged, the steward reminds once and then waits at most 3 more minutes before clearing as usual, so the handoff never gets stuck.",
+        "The handoff prompt for a fresh session now lists the member's open matters; members can also run fleet-matter.py mine to see them any time.",
+        "Answered questions and your own alerts can now be closed with close; once closed they leave the board, and answers already given stay visible.",
+        "When a handoff notice comes back unconfirmed but is actually waiting in the member's input queue or already in the session record, the steward treats it as delivered and carries on instead of stopping for a person.",
+        "While the secretary's older steward is still looking after a seat (heartbeat within 10 minutes), the shared steward no longer sends its own handoff notice; if it had already sent one and then steps aside, it follows up with \"handoff cancelled\" so the member keeps working."
+      ]
+    },
+    {
+      "build": 1986,
+      "zh": [
+        "在浮动输入框里点一位成员发话，如果他的聊天室没开或者这句太长被拒，刚打的字会留在眼前他的输入框里，不再塞回原来那个框的草稿。",
+        "撤掉成员时，已经被他收下的话会照常记成送达，纸飞机动态里也看得到这一笔；你手动撤回过的那句不会再被改回送达。"
+      ],
+      "en": [
+        "When you send from the floating input to a member whose chat room is off, or the message is too long, the text you typed now stays in that member's input in front of you instead of going back to the draft of the box you started from.",
+        "When a member is removed, messages they had already taken are recorded as delivered and now show up in the paper-plane feed; a message you withdrew by hand is no longer flipped back to delivered."
+      ]
+    },
+    {
+      "build": 1960,
+      "zh": [
+        "Codex 外壳的成员（比如 GLM）清完会话后，管家能自己认出新会话、投一次读卡句并换绑，不再报「清会话没核到」等人手动接；读卡句已经有人投过时，管家不再重投。"
+      ],
+      "en": [
+        "After a Codex-based member (such as GLM) clears its session, the steward now recognizes the fresh session on its own, sends the handoff prompt once and rebinds it, instead of waiting for someone to step in; if the prompt was already sent by someone else, it is not sent twice."
+      ]
+    },
+    {
+      "build": 1957,
+      "zh": [
+        "给正在干活的 Claude 成员发话，话被并进它正在跑的那一轮时，纸飞机记成「已送到」，不再一直绕或误记成撤回；成员被撤或终端没了时，还排着没送出的话记成「已撤回」，不再误记成送到。"
+      ],
+      "en": [
+        "When a message to a busy Claude member is folded into the turn it is already running, its paper plane now lands as delivered instead of circling or showing as recalled; when the member is removed or its terminal is gone, messages still waiting are marked recalled rather than delivered."
+      ]
+    },
+    {
+      "build": 1946,
+      "zh": [
+        "Gemini 桌面版成员绑定对话以后，给它发话会在后台填进它的输入框发出去，不抢前台；它正在回答时先排队，空闲了再送。",
+        "聊天室回话里混进坏字节时，照常收尾并标「没说完（中断）」。",
+        "成员自己设了交接线时，下拉框的空项会写明清掉以后落到哪条线：跟全队，或本家默认。"
+      ],
+      "en": [
+        "Once a Gemini desktop member is bound to its conversation, messages to it are filled into its input box and sent in the background without taking the foreground; while it is answering they wait in a queue and go out when it is idle.",
+        "A chat room reply that contains invalid bytes now closes normally and is marked \"Interrupted\".",
+        "When a member has its own handoff line, the empty choice in the picker now says which line it falls back to once cleared: the team line or the vendor default."
+      ]
+    },
+    {
+      "build": 1933,
+      "zh": [
+        "聊天室里成员回话中途断了，停在聊天室里不用退出，也会标出「没说完（中断）」。",
+        "成员页「信息栏」按钮上的橙点：分层规矩变了会亮，展开规矩那一节才算看过；Claude 成员不再一直亮，只在切座结果还没看过或座位待核实时亮。",
+        "成员页交接线没自己设的，写出实际生效的线和来源：Claude 成员跟全队交接线，其他家按各自默认。",
+        "成员的交接通知卡住 45 分钟时，除了提醒，还会告诉它的直属舰长一次。",
+        "给成员发话时，输入框里的灰色建议字不再被当成没发出去的草稿；直接安装的 Claude 也能认出来。",
+        "看板给慢慢读的一端发大内容时不再中途掐断；只发一半请求、迟迟不发完的连接，到点就让出位置。"
+      ],
+      "en": [
+        "In the chat room, a member reply cut off midway is now marked \"Interrupted\" while you stay on the page, without leaving and coming back.",
+        "The orange dot on the member page's Info button lights when the member's layered rules change and clears once you open the rules section; for Claude members it no longer stays lit all the time and only lights for an unseen seat-switch result or an unverified seat.",
+        "When a member has no handoff line of its own, the member page now shows the line in effect and where it comes from: Claude members follow the team line, other vendors use their own defaults.",
+        "When a member's handoff notice has been stuck for 45 minutes, its direct captain is now told once as well.",
+        "When sending to a member, grey suggestion text in its input box is no longer mistaken for an unsent draft, and natively installed Claude is now recognized.",
+        "The board no longer cuts off a large response to a slow reader, and a connection that sends only part of a request gives up its slot when its time is up."
+      ]
+    },
+    {
+      "build": 1898,
+      "zh": [
+        "发给成员的话一时核不到对方收没收下时，两小时内在对方会话记录里核到了，会自动改成「已送达」。",
+        "排进对方队列的话被收走后，输入框旁的「已进对方排队」会及时变成「已送达」；排队提示和送达提示单独占一行，不再挤进附件、图片按钮那一行。",
+        "聊天室里成员回话逐字显示；回话中途断了会标「没说完（中断）」。",
+        "管家读不到上下文用量（读数为 0）时不再误判成要交接；全队交接线只管 Claude 成员，其他家按各自默认，全队交接线处会注明「只管 Claude 成员」。",
+        "聊天室页在窗口放得下时，先收起全队状态，把地方让给对话。",
+        "撤掉成员前会先结清它队列里还在等的话；重启后不会重复记账。",
+        "英文界面下撤回失败的原因不再夹中文。",
+        "批量退出成员时不再误报；看板不会被挂着不动的连接拖住。"
+      ],
+      "en": [
+        "If a message cannot be confirmed right away, it now turns into \"Delivered\" automatically once it is found in the member's conversation within two hours.",
+        "When a queued message is picked up, the \"In the recipient’s queue\" note next to the composer now changes to \"Delivered\" promptly; queue and delivery notes sit on their own line instead of crowding the attachment and image buttons.",
+        "In the chat room, member replies stream in as they are written; a reply cut off midway is marked \"Interrupted\".",
+        "The steward no longer treats an unreadable context reading (0) as a reason to hand off; the team-wide handoff line applies to Claude members only, other vendors keep their own defaults, and the team handoff setting now notes \"Applies to Claude members only\".",
+        "When the window has room, the chat room page folds away the team status to give the conversation more space.",
+        "Before a member is removed, messages still waiting in its queue are settled first; restarts no longer double-count deliveries.",
+        "In the English interface, recall failure reasons no longer contain Chinese text.",
+        "Removing several members at once no longer raises false alarms, and the board is no longer held up by idle connections."
+      ]
+    },
+    {
+      "build": 1815,
+      "zh": [
+        "总览的发话框可以用 @ 点名成员，发出前能看到收件人；聊天抬头改叫「全队群聊」。",
+        "从聊天室发给成员的话，不再在对话页多留一个一直挂着的占位气泡。",
+        "终端页连上成员窗口时，不再往成员窗格里漏进一串乱码。",
+        "对话里流式输出的代码块不再错乱，工具摘要不会被后面的消息盖掉，时间分隔线不再重复画；主窗口藏起来时停止刷新。",
+        "Gemini 命令行成员的对话刷新时不再重复或跳动；Cursor 成员的工具记录分页读全，读不到时会明确提示。",
+        "成员列表打开更快。",
+        "管家给 Codex 类成员换新会话时，遇到「新对话在哪儿开」会自动选当前工作区，不再卡住。",
+        "可以给舰员和舰长配精简启动器（默认关闭，不配置时一切照旧）。"
+      ],
+      "en": [
+        "The overview composer lets you @-mention members and shows the recipients before you send; the chat header now reads \"Whole-team chat\".",
+        "Messages sent to a member from the chat room no longer leave a stuck placeholder bubble on the member's Chat page.",
+        "Attaching the Terminal tab to a member's window no longer leaks a burst of garbage characters into the member's pane.",
+        "In chats, streamed code blocks no longer break, tool summaries are no longer overwritten by later messages, time dividers are not redrawn, and refreshing pauses while the main window is hidden.",
+        "Gemini CLI conversations no longer duplicate or jump when refreshed; Cursor members' tool records are read in full across pages, with a clear notice when they cannot be read.",
+        "The member list opens faster.",
+        "When the steward starts a new session for a Codex-based member, it now picks the current workspace at the \"where should the new conversation run\" prompt instead of getting stuck.",
+        "Crew members and captains can be given a lean launcher (off by default; nothing changes unless it is configured)."
+      ]
+    },
+    {
+      "build": 1733,
+      "zh": [
+        "聊天室：进出聊天室或再点页签会直接跳到最新一条，看图片、开关侧栏、窗口变大小时不再跳走；成员回话时可以边写边显示，抬头显示「正在输入…」。"
+      ],
+      "en": [
+        "Chat room: entering the room or clicking its tab again jumps straight to the latest message, and viewing images, toggling the sidebar or resizing the window no longer throws you off; members can now stream a reply as they write it, with a typing indicator in the header."
+      ]
+    },
+    {
+      "build": 1722,
+      "zh": [
+        "窗口窄的时候顶栏不再重叠：成员名和对话／聊天室页签始终完整可点，放不下的额度条会收成「+N」，点开照样看详情。"
+      ],
+      "en": [
+        "The top bar no longer overlaps in a narrow window: the member name and the Chat and Room tabs always stay whole and clickable, and quota bars that do not fit fold into a +N you can still open for details."
+      ]
+    },
+    {
+      "build": 1712,
+      "zh": [
+        "打开成员对话时，聊天记录能看的地方大了很多：顶上合成一行，头像、名字、状态、对话／聊天室页签和按钮都在这一行；换座、任务、规矩、手上的事收进右边可收起的「信息栏」（有新内容时亮橙点）；输入框收成一行，模型和交接开关点旁边的「⋯」展开。入口一个没少，只挪了位置。",
+        "成员在聊天室时，桌面浮动输入框发的话直接进聊天室（以前只进对话）；带附件会提示切到「对话」再发。",
+        "浮动输入框拖到一半被打断不再卡住；开了置顶时，从它点开的抽屉和详情弹层也跟着留在最上面；收在屏幕边的抽屉，指针刚移开不会马上缩回去。"
+      ],
+      "en": [
+        "Member chats show much more of the conversation: the header is now one row with the avatar, name, status, Chat and Room tabs and buttons; seat, task, rules and open items move into a collapsible Info panel on the right (an orange dot shows when something is new); and the composer is a single row with the model and handoff switches behind the ⋯ button next to it. Nothing was removed, only moved.",
+        "When a member is in the chat room, what you send from the floating desktop composer now goes into the chat room (it used to go only to the chat); with an attachment it asks you to switch to Chat first.",
+        "A floating composer no longer gets stuck when a drag is interrupted halfway; when it is pinned on top, the drawers and detail popups it opens stay on top too; and a drawer tucked at the screen edge no longer snaps back the moment the pointer moves off it."
+      ]
+    },
+    {
+      "build": 1700,
+      "zh": [
+        "可以把新版直接推给同事了：推送改走已经连好的看板通道，接收端在另一个网段时，也能通过已建立的连接收到安装包。",
+        "同事那边只装核对过指纹和签名的安装包；默认不自动装，对方在弹窗里点了才装。",
+        "推送没成功时，会说清是对方拒收、传输超时，还是安装包不对。"
+      ],
+      "en": [
+        "You can push a new version straight to a colleague again: the package now travels over the board connection that is already open, so it reaches colleagues on another network segment who can't download from your Mac.",
+        "A colleague's Mac only installs a package whose checksum and signature check out. Automatic install is off by default; it installs only after they click in the prompt.",
+        "When a push fails, the message now says whether the other side refused it, the transfer timed out, or the package was bad."
+      ]
+    },
+    {
+      "build": 1672,
+      "zh": [
+        "和舰长、书记的对话多了「聊天室」：成员页上方「对话｜聊天室」切换，聊天室里只有你和他两个人的话（可以带图片），他终端里的输出、他跟别人的往来都不进来。第一次打开默认在聊天室，之后按成员记住你的选择。舰员没有聊天室。",
+        "聊天窗口新增「Agent 回复目录」：回复摘要钉在顶上，旁边的刻度和目录点一下就跳到那一轮（Alt＋上下键也行）；顶上还显示这位成员当前的任务。刻度在设置里可以换到左边或关掉。",
+        "opencode 成员不再卡在交接通知上；各家模型的上下文按真实窗口大小算，算不准时不触发交接。",
+        "同事书记发来的话投进本机书记窗时，不再卡在输入框里没回车，也不会误删你正在那个窗口里打的字。",
+        "只能等对方来取的一方，发话提示改成「已进发件箱，等对方来取」。",
+        "把 iTerm 成员搬进 tmux 时，原窗口续回等得更久；回滚没确认成功时如实提示需要人工处理，不再报「已回滚」。"
+      ],
+      "en": [
+        "Captains and the secretary now have a \"Chat Room\": switch between \"Conversation\" and \"Chat Room\" at the top of their page. The chat room holds only the messages between you and them (images included); their terminal output and their exchanges with others stay out. It opens on the chat room the first time and remembers your choice for each member. Crew members don't have one.",
+        "Chats now have an \"Agent Replies\" list: reply summaries are pinned at the top, and the markers and list beside the chat jump to that reply (Alt+Up/Down works too). The member's current task is shown at the top. The markers can be moved to the left or turned off in Settings.",
+        "OpenCode members no longer get stuck on the handoff notice. Context use is measured against each model's real window, and no handoff is triggered when it can't be measured reliably.",
+        "Messages from a colleague's secretary no longer get stuck unsent in your secretary's input box, and they no longer delete what you are typing in that window.",
+        "When the other side can only collect messages from you, the send result now reads \"In the outbox, waiting for them to pick it up\".",
+        "Moving an iTerm member into tmux now waits longer for the original tab to come back. If a rollback can't be confirmed, it says manual help is needed instead of reporting that it rolled back."
+      ]
+    },
+    {
+      "build": 1618,
+      "zh": [
+        "新建 MiniMax 成员改用 OpenCode 起（比原来的 Codex 外壳快），默认型号 M4；已有的 MiniMax 成员照旧，不迁移。",
+        "远程主机卡片可以「编辑」了：改地址、改 SSH 端口（缺省 22）不用再移除重加，书记登记和对话记录都留着。",
+        "添加或编辑远程主机时先试连：第一次连会自动记下对方的主机指纹，卡片上显示「对方主机指纹」；以后指纹变了会红字拦下、不保存；暂时连不上会问「仍然保存吗」。",
+        "本机对外称呼没设时，对方看到的是「同事」；电脑名只作设置栏里的参考，不再自动发给对方。",
+        "成员模块拆成浮窗时，点外舰书记会把对话亮到前面，不再点了看不见。",
+        "屏幕边栏的「外舰」行回来了。",
+        "重开 App 后，历史里直接送到的话仍显示「已送达」。",
+        "同事书记发来的话不再被记成负责人本人直接发的。"
+      ],
+      "en": [
+        "New MiniMax members now start in OpenCode (faster than the old Codex shell), with M4 as the default model. Existing MiniMax members stay as they are.",
+        "Remote host cards now have \"Edit\": change the address or SSH port (default 22) without removing and re-adding the host. The secretary registration and chat history are kept.",
+        "Adding or editing a remote host checks the connection first. Their host key is recorded on the first connection and shown on the card as \"Remote host key\". If it changes later, saving is blocked with a red warning. If the host can't be reached right now, you're asked \"Save anyway?\".",
+        "If this Mac's public name isn't set, the other side sees \"同事\" (Colleague). The computer name is only a hint in Settings and is no longer sent automatically.",
+        "When the member panel is detached into its own window, clicking a secretary from another fleet now brings the conversation to the front.",
+        "The \"Other fleets\" row is back in the screen-edge bar.",
+        "After reopening the app, messages that were delivered directly still show \"Delivered\" in the history.",
+        "Messages from a colleague's secretary are no longer recorded as sent by the owner directly."
+      ]
+    },
+    {
+      "build": 1572,
+      "zh": [
+        "同事书记改成对话：登记过的同事书记出现在成员栏「外舰」一组，标「非本舰队」，显示在线、忙、空闲、离线；点开就是对话面板，你可以直接发，对方看得出是负责人本人发的。",
+        "两边书记可以互相发话、来回对话，收到的话开头是「【外舰·对方称呼】」，并写明怎么回。",
+        "握手一次就够：对方把本机公钥加进 authorized_keys、打开「远程来话」后，第一条话就自动配上，不用再点「同意」；设置里可以撤销，撤销过的在「已撤销」里解除。",
+        "对方离线或换了网络时，发的话先排队，连上后按顺序补送、每条只到一次；对话面板里显示「排队中，对方上线后自动送到」，不再挂一直转的小飞机。",
+        "发话报给对方的是本机对外称呼（设置里可改，缺省用电脑名），不再把你给对方起的卡片名发过去。",
+        "Claude 和 tmux 成员直接送到后，「已送达」不再过 3 秒就消失。",
+        "同一个舰队目录开两个窗口时，第二个窗口的管理按钮会提示「请在起看板的那个窗口操作」；新成员的欢迎话一步给出报到命令。",
+        "Cursor 成员不再被误判上下文满（以前会显示 2000% 以上并误发交接令）。",
+        "tmux 备用屏（全屏程序）里用滚轮翻页更稳，不会误改会话名。"
+      ],
+      "en": [
+        "Colleague secretaries are now a conversation: each registered colleague secretary appears in the member list under \"Other fleets\", marked \"Not in this fleet\", with online, busy, idle or offline status. Click it to open a chat panel and message them directly; they can see when it's from the owner.",
+        "Secretaries on both sides can message each other back and forth. Incoming messages are headed with the other fleet's sender name and say how to reply.",
+        "One handshake is enough: once they add this Mac's public key to authorized_keys and turn on Remote messages, the first message pairs automatically with no \"Approve\" step. You can revoke in Settings and unblock from \"Revoked\".",
+        "When they're offline or switch networks, messages queue and go out in order, each exactly once, when the link is back. The chat panel shows \"Queued — will be delivered when they're back online\" instead of a spinning paper plane.",
+        "Messages now carry this Mac's outward name (editable in Settings, defaults to the computer name) instead of the card name you gave them.",
+        "For Claude and tmux members, \"Delivered\" no longer disappears after 3 seconds.",
+        "With two windows on the same fleet folder, the second window's management buttons now say to use the window that started the board; new members' welcome includes the ready-to-run check-in command.",
+        "Cursor members are no longer misread as having a full context (it used to show over 2000% and trigger a handoff).",
+        "Scrolling in tmux full-screen programs is steadier and no longer renames the session by mistake."
+      ]
+    },
+    {
+      "build": 1407,
+      "zh": [
+        "新建成员更稳：七家都等成员就绪后再发欢迎话；选了 opencode 型号也能正常启动；新工位要先「信任这个文件夹」时会停下来告诉你，不再把欢迎话打进那个框。",
+        "新建 opencode 成员时，可以在弹窗里直接选型号。",
+        "重开成员时，按每位成员自己的会话接回（含 agy、opencode、Cursor），不会接到同工位别人的会话。",
+        "iTerm 重启后，成员报到和提题不再认不出人。",
+        "成员从 iTerm 搬进 tmux 时，接的是它现在用的会话，不会接回清过的旧会话。",
+        "tmux 里往上翻历史时打字，第一个键不再丢。",
+        "普通屏的 Claude 挂在大小不同的右栏里往上翻时，也能钉出输入框。",
+        "成员对话框里，有管家盯着的成员不再显示「没在盯」；自动交接开关已开时，不再提示「先打开自动交接」。",
+        "同事书记的出错提示改成大白话（对方版本太旧、已不是书记、没发出去）；称呼里带「【】」时，汇报不再被拒。"
+      ],
+      "en": [
+        "Creating members is steadier: every vendor gets its welcome only once the member is ready; opencode starts correctly with the model you picked; if a new workspace first needs \"Trust this folder\", Starfix stops and tells you instead of typing the welcome into that prompt.",
+        "When creating an opencode member, you can pick its model right in the dialog.",
+        "Reopening members resumes each one's own session (including agy, opencode and Cursor) and never picks up a neighbour's session in the same workspace.",
+        "After iTerm restarts, members' check-ins and questions are recognised again.",
+        "Moving a member from iTerm into tmux continues the session it is using now, not an older one that was cleared.",
+        "Typing while scrolled back in tmux no longer drops the first key.",
+        "Regular-screen Claude in a right pane of a different size now gets the pinned input box when you scroll back.",
+        "In the member dialog, members watched by the handoff steward no longer show \"Not watching\", and \"Turn on auto handoff first\" no longer appears when the switch is already on.",
+        "Peer secretary errors now say plainly what happened (their Starfix is too old, they are no longer the secretary, the message was not sent); reports no longer fail when a name contains \"【】\"."
+      ]
+    },
+    {
+      "build": 1221,
+      "zh": [
+        "新增「同事书记」：在「远程主机」里登记同事 Starfix 的书记后，我方书记可以给同事书记发话，同事书记也能向我方书记汇报工作，都在局域网里走已加好的远程主机。",
+        "同事那台要在「设置 → 接入与更新 → 同事书记」里打开「远程来话」并同意配对才收得到；同事的来话只会投给本机书记。",
+        "tmux 终端里用滚轮或触控板往上翻时，不再同时翻动输入框里打过的话。",
+        "全屏的 Claude、opencode 由它们自己滚动，和以前一样。",
+        "翻历史时钉在底部的输入框不再把引用内容误当成输入框，退出翻历史时及时撤掉，按键不再被它吞掉。",
+        "给正忙的 agy 成员连发几句，会按顺序排队送达，每句只送一次。"
+      ],
+      "en": [
+        "New peer secretaries: after you register a colleague's Starfix secretary under Remote hosts, your secretary can message theirs and theirs can report back, over the remote host you already added on the local network.",
+        "The colleague's Mac receives only after turning on Remote messages under Settings > Connections & Updates > Peer secretary and approving the pairing; their messages go only to your secretary.",
+        "Scrolling up in a tmux terminal with the mouse wheel or trackpad no longer cycles through what you typed earlier in the input box.",
+        "Full-screen Claude and opencode still scroll on their own, as before.",
+        "While you scroll back, the pinned input box no longer mistakes quoted text for the prompt, disappears as soon as you leave history, and no longer swallows key presses.",
+        "Several messages sent to a busy agy member now queue up and arrive in order, each delivered once."
+      ]
+    },
+    {
+      "build": 1175,
+      "zh": [
+        "iTerm 重启或窗号变了以后，Starfix 会按终端自己认回成员，不再显示「对方已经退出」，「看终端」也能打开。",
+        "设置窗重新排版：分组导航、卡片布局、长路径完整显示；切换和保存带轻动画（系统开了「减少动态效果」时不动）。",
+        "tmux 终端往上翻历史时，底部输入框钉住不动，不再跟着对话一起被推走。",
+        "在 tmux 成员窗里翻过历史再发话，也能正常送进去。",
+        "给正忙的 agy 成员发话会排队等它空下来，不再等满 30 秒报失败。",
+        "同一个文件夹里开着几个 opencode 时不再串窗；同一句话不再重复记成送达。",
+        "投递慢时不再误报失败；桌面版成员「未确认送达」不再显示成「送不进」。",
+        "在日报页把文件拖到悬浮球上不再报错。",
+        "opencode 成员第一次自动交接能接上新会话。",
+        "设置里的额度来源支持默认舰队文件夹。"
+      ],
+      "en": [
+        "After iTerm restarts or its window IDs change, Starfix finds members again by their terminal, so they no longer show as exited and View Terminal opens.",
+        "The Settings window has a new layout: grouped navigation, cards and full long paths, with light animations when switching and saving (none when Reduce Motion is on).",
+        "When you scroll back through tmux history, the input box stays pinned at the bottom instead of being pushed away with the conversation.",
+        "Messages sent to a tmux member after scrolling back through history now go through.",
+        "Messages to a busy agy member now wait in the queue until it is free, instead of failing after 30 seconds.",
+        "Several opencode sessions in the same folder no longer get mixed up, and one message is no longer counted as delivered twice.",
+        "Slow deliveries are no longer reported as failed, and unconfirmed deliveries to desktop members no longer show as undeliverable.",
+        "Dropping a file on the floating orb while the report page is open no longer causes an error.",
+        "An opencode member's first automatic handoff now continues in the new session.",
+        "The quota source in Settings can use the default fleet folder."
+      ]
+    },
+    {
+      "build": 1076,
+      "zh": [
+        "新增「更新日志」：在「关于 Starfix」下面打开，能看到每一版改了什么。",
+        "「有新版本」提示里直接列出新版改了什么。"
+      ],
+      "en": [
+        "New Release Notes window under About Starfix shows what changed in each version.",
+        "The update prompt now lists what changed in the new version."
+      ]
+    },
+    {
+      "build": 1060,
+      "zh": [
+        "tmux 终端里用滚轮或触控板双指可以往上翻历史了，滚到底自动回到输入；不再翻成输入框的历史记录。",
+        "终端被藏起或被盖住时，滚轮不再被它吞掉。"
+      ],
+      "en": [
+        "In tmux terminals, the mouse wheel and two-finger scrolling now page back through history and return to input at the bottom, instead of cycling through input history.",
+        "A hidden or covered terminal no longer swallows scroll events."
+      ]
+    },
+    {
+      "build": 1056,
+      "zh": [
+        "右上角终端区改为固定浅色，不再忽黑忽白。",
+        "舰长聊天栏不再显示交接之前很久的发送失败记录。",
+        "副舰长忙时发出的小飞机，按实际排队情况落地，不再一直绕圈。",
+        "外置浮窗里点「看终端」「看日报」、成员操作、远程主机，都就地打开，不再把主窗口拉出来。",
+        "欢迎窗、空闲成员窗、启动检查窗的按钮不再被裁掉，语言切换跟着变。",
+        "外置对话里显示成员实际在用的厂商。",
+        "浅色外观下欢迎卡不再发黑。",
+        "拖文件到悬浮球更稳；拖到不能放附件的页面会提示。",
+        "收起外置成员抽屉时，额度、座位、规矩几条一起收起；额度告警阈值可以用中文逗号。",
+        "把成员迁进 tmux 时，不再被 Claude 的后台进程误拦。",
+        "名册、会话记录、额度的读取更快。"
+      ],
+      "en": [
+        "The terminal area at the top right now stays light instead of flickering between dark and light.",
+        "The captain chat no longer shows old failed sends from before a handoff.",
+        "Paper planes sent while a deputy is busy now land according to the real queue instead of circling.",
+        "In floating windows, View Terminal, View Report, member actions and remote hosts open in place without pulling up the main window.",
+        "Buttons in the welcome, idle members and startup check windows are no longer clipped and follow the language setting.",
+        "Detached chats show the vendor the member is actually running.",
+        "The welcome card no longer turns dark in light appearance.",
+        "Dropping files on the floating orb is more reliable, with a notice when the current page cannot take attachments.",
+        "Collapsing the floating member drawer also hides the quota, seat and rules strips; quota alert thresholds accept Chinese commas.",
+        "Moving a member into tmux is no longer blocked by Claude background processes.",
+        "Faster loading of the roster, transcripts and quota."
+      ]
+    },
+    {
+      "build": 1012,
+      "zh": [
+        "额度告警：顶栏额度旁打点并显示「额度告警 N」，浮层里写清重置时间、已触顶或临近上限。",
+        "成员卡和左栏标出额度告警的成员。",
+        "名册里的厂商名不再被改坏（GLM、MiniMax 等保持原样）。"
+      ],
+      "en": [
+        "Quota alerts: the quota badge in the top bar shows a dot and \"Quota alerts N\"; the popover shows reset times and whether a limit is reached or close.",
+        "Member cards and the sidebar mark members with quota alerts.",
+        "Vendor names in the roster are no longer altered (GLM, MiniMax and others stay as written)."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Starfix 主机</title>
+<style>
+  body {font: 16px/1.5 "Songti SC", serif; margin: 24px; color: #222;}
+  button {font: inherit; margin-right: 8px;}
+  dialog {border: 1px solid #222; padding: 20px; width: min(520px, 90vw);}
+  #banner {display: block; margin-bottom: 16px; font-weight: 700;}
+  li {margin: 6px 0;}
+</style>
+</head>
+<body>
+<button type="button" id="banner" hidden></button>
+<a id="back" hidden href="/">返回指挥台</a>
+<h1>这台电脑上的舰队</h1>
+<p id="port"></p>
+<p id="state">发话是关的。</p>
+<button type="button" id="ask">打开发话</button>
+<h2>已允许的电脑</h2>
+<ul id="paired"></ul>
+<dialog id="confirm">
+  <p>打开以后，配对过的电脑上的 Starfix 能往这台电脑的舰队里发话，等于能让它们干活。确定打开吗？</p>
+  <button type="button" id="open">打开</button>
+  <button type="button" id="cancel">取消</button>
+</dialog>
+<dialog id="pair">
+  <p id="pairText"></p>
+  <button type="button" id="allow">允许</button>
+  <button type="button" id="refuse">拒绝</button>
+</dialog>
+<dialog id="log">
+  <h2>最近的发话</h2>
+  <ul id="recent"></ul>
+  <button type="button" id="stop">全关</button>
+  <button type="button" id="closeLog">关闭</button>
+</dialog>
+<script src="window-auth.js"></script>
+<script src="host.js"></script>
+</body>
+</html>

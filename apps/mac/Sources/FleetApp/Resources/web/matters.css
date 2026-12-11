@@ -1,0 +1,28 @@
+body.client-page .matter-page { width: min(100%, 54rem); margin: 0 auto; padding: 8px 0 24px; display: grid; gap: 14px; }
+.matter-page summary { cursor: pointer; }
+.matter-page .matter-summary { padding: 9px 0; color: var(--ink2); }
+.matter-summary b { margin-right: .8em; }
+.matter-summary small, .matter-meta { color: var(--sub); }
+.matter-page p { margin: 5px 0; overflow-wrap: anywhere; }
+.matter-page details p { font-size: 13px; line-height: 1.6; }
+.matter-line + .matter-line, .matter-alert + .matter-alert, .matter-item + .matter-item { border-top: 1px solid var(--line); }
+.matter-alert { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; }
+.matter-page button { cursor: pointer; }
+.matter-page .tool-btn { flex: none; }
+.matter-item { padding: 6px 12px; }
+.matter-page .opts { margin-top: 8px; }
+body.client-page .matter-page .opts button { height: auto; min-height: 29px; text-align: start; padding-block: 4px; }
+.matter-page .custom-answer { margin-top: 8px; }
+.matter-page .custom-answer input { width: min(70%, 26rem); padding: 6px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--card); }
+.matter-page .rp-answer { white-space: pre-line; }
+.matter-page .matter-summary small { display: inline-block; font-variant-numeric: tabular-nums; }
+.matter-page .from { white-space: pre-line; }
+.member-matters { flex: none; max-height: 32%; overflow: auto; padding: 0 14px; background: var(--sunk); }
+#matterNotice { margin: 0; padding: 6px 16px; color: var(--block); }
+.matter-review-pending { display: inline-block; margin-inline-start: .65em; padding: 0 .5em; border: 1px solid var(--line2); border-radius: 4px; color: var(--ink2); font-size: 11px; }
+
+.matter-delivery { display: flex; align-items: baseline; gap: 8px; color: var(--sub); }
+.matter-delivery:is([data-status="delivered"],[data-status="filed"]) { color: var(--done); }
+.matter-delivery:is([data-status="failed"],[data-status="unconfirmed"]) { color: var(--block); }
+.matter-page .matter-foot { margin-top: 8px; display: flex; justify-content: flex-end; }
+.matter-page .matter-dismiss { color: var(--sub); border-style: dashed; }

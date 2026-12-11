@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Backfill Claude queue receipts when their submit bookmark proves a take."""
+
+import argparse
+from contextlib import nullcontext
+from pathlib import Path
+import sys
+
+import fleet_recall as ledger
+from sessions import confirmation_files, send_confirmation
+
+
+def queued_once(row):
+    attempts = row.get("attempts")
+    return (isinstance(attempts, list) and len(attempts) == 1
+            and isinstance(attempts[0], dict) and attempts[0].get("result") == "queued")
+
+
+def candidate(row):
+    if not row or (row.get("cli"), row.get("evidence")) != ("claude", "transcript"):
+        return False
+    status = row.get("status")
+    if row.get("stage") != status or type(row.get("at")) is not int or row["at"] <= 0:
+        return False
+    if status == "queued":
+        if row.get("queue") != "cli":
+            return False
+    elif status != "unconfirmed" or not queued_once(row):
+        return False
+    position, binding = row.get("position"), row.get("sessionBinding")
+    return (not row.get(ledger.DISMISSED) and not row.get("local")
+            and isinstance(row.get("id"), str) and ledger.SAFE_ID.fullmatch(row["id"])
+            and isinstance(row.get("target"), str) and row.get("backend") in ("iterm", "tmux")
+            and isinstance(row.get("text"), str) and bool(row["text"].strip())
+            and isinstance(position, dict) and isinstance(binding, dict)
+            and isinstance(position.get("path"), str) and Path(position["path"]).is_absolute()
+            and Path(position["path"]).suffix == ".jsonl"
+            and isinstance(position.get("member"), str) and bool(position["member"])
+            and all(position.get(key) == binding.get(key) for key in ("member", "path", "dev", "ino"))
+            and row.get("recipientKey") in (None, position["member"])
+            and all(type(position.get(key)) is int for key in ("dev", "ino", "offset", "next"))
+            and 0 <= position["offset"] <= position["next"] and isinstance(position.get("aligned"), bool))
+
+
+def claims(home):
+    return [row["confirmTake"] for row in ledger._iter_rows(home, statuses={"delivered"}) if row.get("confirmTake")]
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fleet-home", type=Path, required=True, help="Fleet data directory containing .send-queue")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true", help="List matched receipt IDs without writing (default)")
+    mode.add_argument("--apply", action="store_true", help="Write the confirmed receipts and feed events")
+    args = parser.parse_args(argv)
+    home = args.fleet_home.resolve()
+    folder = confirmation_files.private_path(home, home / ".send-queue")
+    if folder is None or not folder.is_dir():
+        parser.error("the selected fleet home has no accessible .send-queue")
+    if args.apply and confirmation_files.private_path(home, home / ".send-drafts") is None:
+        parser.error("the sender lock directory is outside the selected test instance")
+
+    errors = False
+    claimed = claims(home)
+    for row in ledger._iter_rows(home, statuses={"queued", "unconfirmed"}):
+        if not candidate(row):
+            continue
+        ident = row["id"]
+        try:
+            lock = ledger.sender_lock(home, ledger.terminal_lock_name(row, home=home), wait=0) if args.apply else nullcontext()
+            with lock:
+                if args.apply and ledger.load(home, ident) != row:
+                    continue
+                if args.apply:
+                    claimed = claims(home)
+                position, _, taken = send_confirmation.observe(home, row, claimed, replay=True)
+                if taken is None:
+                    continue
+                if args.apply and not send_confirmation.record_take(home, dict(row), position, taken, {}):
+                    continue
+                claimed.append(taken)
+            print(f"{ident} {row['status']} -> delivered")
+        except TimeoutError:
+            print(f"{ident}: sender lock busy", file=sys.stderr)
+            errors = True
+        except (OSError, ValueError):
+            print(f"{ident}: could not inspect or update receipt", file=sys.stderr)
+            errors = True
+    return int(errors)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

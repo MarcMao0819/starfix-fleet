@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="zh-CN" class="island-page">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>灵动岛</title>
+<link rel="stylesheet" href="fleet.css">
+</head>
+<body class="island-page">
+<div class="island phase-rest thin" id="island">
+  <div class="capsule" id="capsule"></div>
+  <div class="island-card" id="card" hidden></div>
+</div>
+
+<script src="motion.js"></script>
+<script src="time-dividers.js"></script>
+<script src="fleet.js"></script>
+<script src="panels.js"></script>
+<script>
+(function () {
+  'use strict';
+  const F = window.Fleet;
+  const P = window.FleetPanels;
+  const M = window.FleetMotion;
+
+  const islandEl = document.getElementById('island');
+  const capsuleEl = document.getElementById('capsule');
+  const cardEl = document.getElementById('card');
+
+  // 答完亮勾停多久，再决定是收回去还是翻到下一题。
+  const ANSWERED_MS = 900;
+
+  let ui = P.islandInitial();
+  let seenBoard = null;
+  let choice = null;
+  let lastAnswer = null;
+  let otherOpen = false;
+  let inside = false;
+  let wasConfirming = false;
+  let bumpTimer = null;
+  let leaveTimer = null;
+  let answeredTimer = null;
+  let lastSize = '';
+  let lastCardKey = '';
+  let lastCapsuleKey = '';
+  let hasNotch = false;
+  let lastPhase = 'rest';
+  // 上一次报给原生的宽和锚点。原生改窗口大小的时候，拿它算刘海此刻在窗口里的位置。
+  let lastW = 0;
+  let lastAnchor = 0;
+  let currentAnchor = 0;
+  let glide = null;
+  let glideTimer = null;
+  // 等原生把这块屏有没有刘海报过来再上报尺寸：之前报的是按「没刘海」排的，报了也是白长一回。
+  let booted = false;
+
+  function answeredIds() {
+    return new Set(F.state.localAnswered ? F.state.localAnswered.keys() : []);
+  }
+
+  function lineOf(notice) {
+    const lang = F.state.lang;
+    return P.noticeText(notice, (zh) => (lang === 'en' && zh === '交回执' ? 'receipt in' : F.tr(zh, lang)));
+  }
+
+  function reportSize(w, h, spring, anchor) {
+    if (!booted) return;
+    // 尺寸和锚点都没变就不报：原生那边同尺寸也不会再动，弹簧标记只跟着变化的那一次走。
+    const key = `${w}x${h}@${anchor}`;
+    if (w < 8 || h < 6 || key === lastSize) return;
+    lastSize = key;
+    // 新的一段从窗口此刻的实况起步：上一段还没演完就接上新的一段时，窗口正走到半路上。
+    let w0 = lastW;
+    let a0 = lastAnchor;
+    if (glide) {
+      const p = P.notchProgress(glide.w0, glide.w1, window.innerWidth);
+      if (p !== null) {
+        w0 = window.innerWidth;
+        a0 = P.notchViewX(glide.a0, glide.a1, p);
+      }
+    }
+    glide = hasNotch && w0 > 0 ? { w0, w1: w, a0, a1: anchor } : null;
+    clearTimeout(glideTimer);
+    if (glide) glideTimer = setTimeout(settle, P.OPEN_SPRING_MS + 450);
+    lastW = w;
+    lastAnchor = anchor;
+    F.postNative({ type: 'islandResize', width: w, height: h, anchor, spring: Boolean(spring) });
+  }
+
+  // 有刘海、收着或弹一下时，窗口就是胶囊的大小：从刘海往两边长，两头可以不一样长。
+  // 原生按「刘海落在胶囊让出来的那一格正中间」摆窗口，这里量的是那一格的中心离窗口左边缘多远。
+  function measureAnchor(rect, w, capsuleDrawn) {
+    const gap = capsuleEl.querySelector('.notch-gap');
+    const g = capsuleDrawn && gap ? gap.getBoundingClientRect() : null;
+    return P.islandAnchor(w, g ? g.left - rect.left + g.width / 2 : NaN, hasNotch, Boolean(g));
+  }
+
+  // 原生改窗口大小的过程中，刘海在窗口里的位置一帧帧变。这里按它把这块挪回去，内容在屏幕上就不漂。
+  // 网页只看得到视口有多宽；原生是位置和宽窄按同一个进度一起走的（探针量过，差在 1 个点以内），
+  // 所以拿宽度算进度就够。视口离两头都远了（演完了，或者根本不是这次动画）就不再跟。
+  function placeAnchor() {
+    if (!hasNotch) {
+      islandEl.style.removeProperty('--island-left');
+      return;
+    }
+    let notchX = currentAnchor;
+    if (glide) {
+      const p = P.notchProgress(glide.w0, glide.w1, window.innerWidth);
+      if (p === null) glide = null;
+      else notchX = P.notchViewX(glide.a0, glide.a1, p);
+    }
+    islandEl.style.setProperty('--island-left', `${notchX - currentAnchor}px`);
+  }
+
+  function settle() {
+    clearTimeout(glideTimer);
+    glide = null;
+    placeAnchor();
+  }
+
+  function dispatch(ev, spring) {
+    const prev = ui.phase;
+    if (ev.type !== 'answered') clearTimeout(answeredTimer);
+    ui = P.islandReduce(ui, ev);
+    if (ui.phase !== 'bump') clearTimeout(bumpTimer);
+    if (ev.type === 'select' || ev.type === 'back' || ev.type === 'answered') {
+      if (ev.type !== 'select') choice = null;
+      if (ev.type === 'select') { choice = null; otherOpen = false; }
+    }
+    // 展开、弹一下这两下用弹簧；收回去用缓出。
+    render(spring || ((ui.phase === 'open' || ui.phase === 'bump') && ui.phase !== prev));
+  }
+
+  function pushNotice(notice) {
+    dispatch({ type: 'notice', notice });
+    if (ui.phase === 'bump') {
+      clearTimeout(bumpTimer);
+      bumpTimer = setTimeout(() => dispatch({ type: 'noticeDone' }), P.BUMP_MS);
+    }
+  }
+
+  function openItem(kind, id, name) {
+    F.postNative({ type: 'openItem', kind, id: id || '', name: name || '' });
+  }
+
+  // 签名没变就不重画：三秒一次的轮询不该把入场动画再演一遍。
+  function capsuleKey(nodes, pending, lang) {
+    const focus = P.focusMember(nodes);
+    return [
+      ui.phase, lang, ui.notice ? `${ui.notice.kind}:${ui.notice.who}:${ui.notice.what}` : '',
+      pending.length, focus ? focus.id : '', nodes.map((n) => `${n.id}${n.state}${n.displayVendor}`).join(','),
+    ].join('|');
+  }
+
+  function renderCapsule(nodes, pending, lang) {
+    const key = `${capsuleKey(nodes, pending, lang)}|${hasNotch ? 1 : 0}`;
+    if (key === lastCapsuleKey) return;
+    lastCapsuleKey = key;
+    // 胶囊分三格：刘海左边、让给刘海的一格、右边。没刘海时前后两格不占位，看着和原来一样。
+    const lead = document.createElement('span');
+    lead.className = 'cap-lead';
+    const gap = document.createElement('i');
+    gap.className = 'notch-gap';
+    const trail = document.createElement('span');
+    trail.className = 'cap-trail';
+    capsuleEl.replaceChildren(lead, gap, trail);
+    const focus = P.focusMember(nodes);
+    if (ui.phase === 'bump' && ui.notice) {
+      if (hasNotch && focus) lead.appendChild(F.miniAvatarSvg(document, focus, 9, lang));
+      const text = document.createElement('span');
+      text.className = 'bump-line';
+      text.textContent = lineOf(ui.notice);
+      trail.appendChild(text);
+      return;
+    }
+    if (pending.length === 0) return;
+    if (focus) lead.appendChild(F.miniAvatarSvg(document, focus, 9, lang));
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = lang === 'en' ? `${pending.length} pending` : `${pending.length} 道待定`;
+    trail.appendChild(count);
+    // 刘海旁边那一格放不下一排点：有刘海时收着只留头像和道数，点在展开的卡片里。
+    if (hasNotch) return;
+    const dots = document.createElement('span');
+    dots.className = 'dots';
+    for (const d of P.drawerDots(nodes).filter((d) => !focus || d.id !== focus.id).slice(0, 4)) {
+      const dot = document.createElement('i');
+      dot.className = `tdot s-${d.state}${d.blink ? ' blink' : ''}`;
+      dots.appendChild(dot);
+    }
+    trail.appendChild(dots);
+  }
+
+  function renderOption(q, opt, lang) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'q-opt' + (opt.recommended ? ' rec' : '');
+    const b = document.createElement('b');
+    b.textContent = opt.label;
+    btn.appendChild(b);
+    btn.appendChild(document.createTextNode(opt.title));
+    if (opt.recommended) {
+      const pill = document.createElement('span');
+      pill.className = 'pill';
+      pill.textContent = F.tr('推荐', lang);
+      btn.appendChild(pill);
+    }
+    if (opt.note) {
+      const note = document.createElement('small');
+      note.textContent = opt.note;
+      btn.appendChild(note);
+    }
+    btn.addEventListener('click', () => {
+      choice = { value: opt.value, summary: `${opt.label}: ${opt.title}` };
+      otherOpen = false;
+      dispatch({ type: 'choose' });
+    });
+    return btn;
+  }
+
+  function renderAnswered(lang) {
+    const wrap = document.createElement('div');
+    wrap.className = 'answered';
+    const mark = document.createElement('span');
+    mark.className = 'answered-mark';
+    const svg = document.createElementNS(F.SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 36 36');
+    F.svgEl(document, 'circle', { class: 'ring', cx: 18, cy: 18, r: 16 }, svg);
+    F.svgEl(document, 'path', { class: 'tick', d: 'M11 18.5l5 5 9-10' }, svg);
+    mark.appendChild(svg);
+    const text = document.createElement('div');
+    text.className = 'answered-text';
+    const b = document.createElement('b');
+    b.textContent = F.tr('已答，等落库', lang);
+    text.appendChild(b);
+    if (lastAnswer && lastAnswer.summary) {
+      const small = document.createElement('small');
+      small.textContent = lastAnswer.summary;
+      text.appendChild(small);
+    }
+    wrap.appendChild(mark);
+    wrap.appendChild(text);
+    cardEl.appendChild(wrap);
+  }
+
+  function renderQuestion(q, rest, lang, content, editor) {
+    let marker;
+    const parsed = F.parseQuestionOptions(q, lang);
+    const head = document.createElement('button');
+    head.type = 'button';
+    head.className = 'q-head';
+    head.textContent = ['matter', 'terminal'].includes(q.source) ? (q.who || F.tr('等你定', lang)) : `${F.tr('舰长', lang)} · ${q.qid}`;
+    head.addEventListener('click', () => openItem('question', q.qid, ''));
+    content.appendChild(head);
+
+    if (q.source === 'matter') {
+      const stem = document.createElement('button');
+      stem.className = 'q-opt'; stem.textContent = q.question;
+      stem.onclick = () => openItem('question', q.qid, '');
+      content.appendChild(stem);
+      return;
+    }
+    if (Array.isArray(q.tasks) && q.tasks.length) {
+      const tasks = document.createElement('div');
+      tasks.className = 'tasks';
+      q.tasks.forEach((tid, i) => {
+        if (i) tasks.appendChild(document.createTextNode(lang === 'en' ? ', ' : '、'));
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = tid;
+        b.addEventListener('click', () => openItem('question', tid, ''));
+        tasks.appendChild(b);
+      });
+      content.appendChild(tasks);
+    }
+
+    if (q.source === 'terminal') {
+      const go = document.createElement('button');
+      go.className = 'q-opt';
+      go.textContent = parsed.stem + ' · ' + F.tr('看终端', lang);
+      go.onclick = () => F.postNative({ type: 'openTerminal', key: q.asker_key, name: q.who });
+      content.appendChild(go);
+      return;
+    }
+    if (!ui.confirming) {
+      const stem = document.createElement('div');
+      stem.className = 'q-stem';
+      stem.textContent = parsed.stem;
+      content.appendChild(stem);
+      parsed.options.forEach((opt) => content.appendChild(renderOption(q, opt, lang)));
+      if (!otherOpen) {
+        const other = document.createElement('button');
+        other.type = 'button';
+        other.className = 'q-opt';
+        other.textContent = F.tr('其他…', lang);
+        other.addEventListener('click', () => { otherOpen = true; render(false); cardEl.querySelector('.other-input')?.focus(); });
+        content.appendChild(other);
+      } else if (editor?.dataset.qid === q.qid) {
+        marker = document.createComment('answer');
+        content.append(marker);
+      } else {
+        const row = document.createElement('div');
+        row.className = 'other-row';
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.dataset.qid = q.qid;
+        input.className = 'other-input';
+        input.addEventListener('blur', () => { if (!inside) scheduleLeave(); });
+        input.placeholder = F.tr('自定义答复', lang);
+        const sub = document.createElement('button');
+        sub.type = 'button';
+        sub.className = 'q-go';
+        sub.textContent = F.tr('提交', lang);
+        const chooseCustom = () => {
+          const val = input.value.trim();
+          if (!val) return;
+          choice = { value: val, summary: val };
+          dispatch({ type: 'choose' });
+        };
+        sub.addEventListener('click', chooseCustom);
+        F.bindEnterToSend(input, chooseCustom);
+        row.appendChild(input);
+        row.appendChild(sub);
+        content.appendChild(row);
+      }
+    } else {
+      const stem = document.createElement('div');
+      stem.className = 'q-stem q-confirm';
+      stem.textContent = `${choice?.summary || ''}?`;
+      content.appendChild(stem);
+      const hint = document.createElement('div');
+      hint.className = 'q-hint';
+      hint.textContent = lang === 'en'
+        ? 'Confirming appends one line to the inbox.'
+        : '确认后只往收件箱追加一行。';
+      content.appendChild(hint);
+      const row = document.createElement('div');
+      row.className = 'q-actions';
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'q-go';
+      go.textContent = F.tr('确认', lang);
+      go.addEventListener('click', () => {
+        const ans = choice?.value || '';
+        lastAnswer = { qid: q.qid, summary: choice?.summary || '' };
+        F.state.localAnswered.set(q.qid, ans);
+        F.postNative({ type: 'answer', qid: q.qid, answer: ans });
+        dispatch({ type: 'answered' });
+        answeredTimer = setTimeout(() => {
+          dispatch({ type: 'answeredDone' });
+          const left = P.pendingQuestions(F.state.board, answeredIds());
+          if (!left.length || !inside) dispatch({ type: 'collapse' });
+        }, ANSWERED_MS);
+      });
+      const back = document.createElement('button');
+      back.type = 'button';
+      back.className = 'q-back';
+      back.textContent = F.tr('再想想', lang);
+      back.addEventListener('click', () => dispatch({ type: 'back' }));
+      row.appendChild(go);
+      row.appendChild(back);
+      content.appendChild(row);
+    }
+
+    rest.forEach((other) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'q-title';
+      const parsedOther = F.parseQuestionOptions(other, lang);
+      const stem = parsedOther.stem || other.qid;
+      btn.textContent = stem.length > 36 ? `${stem.slice(0, 36)}…` : stem;
+      btn.addEventListener('click', () => dispatch({ type: 'select', qid: other.qid }));
+      content.appendChild(btn);
+    });
+    return marker;
+  }
+
+  function cardKey(nodes, pending, lang) {
+    return [
+      lang, ui.qid, ui.confirming ? 1 : 0, ui.answered ? 1 : 0, choice ? choice.value : '', otherOpen ? 1 : 0,
+      F.state.applyWatchRunning ? 1 : 0, F.state.localAnswered.size, lastAnswer ? lastAnswer.summary : '',
+      pending.map((q) => `${q.qid}:${q.answer}:${q.question || q.body || ''}`).join(','),
+      nodes.map((n) => `${n.id}${n.state}${n.displayVendor}`).join(','),
+    ].join('|');
+  }
+
+  function refreshCard() { render(false); }
+
+  function renderCard(nodes, pending, lang) {
+    const key = cardKey(nodes, pending, lang);
+    if (key === lastCardKey) return;
+    const editor = cardEl.querySelector('.other-input');
+    if (editor && F.afterComposition(editor, refreshCard)) return;
+    lastCardKey = key;
+    const header = document.createDocumentFragment();
+    cardEl.classList.toggle('confirming', ui.confirming);
+    if (!F.state.applyWatchRunning) {
+      const warn = document.createElement('div');
+      warn.className = 'island-warn';
+      warn.textContent = F.tr('答复暂时落不了库', lang);
+      header.appendChild(warn);
+    }
+    if (F.state.localAnswered.size > 0 && !ui.answered) {
+      const pill = document.createElement('div');
+      pill.className = 'island-wait';
+      pill.textContent = F.tr('已答，等落库', lang);
+      header.appendChild(pill);
+    }
+
+    const people = document.createElement('div');
+    people.className = 'who-row';
+    nodes.forEach((n) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.title = [F.tr(n.name, lang), !n.isOwner && n.displayVendor].filter(Boolean).join(' · ');
+      b.appendChild(F.miniAvatarSvg(document, n, 8, lang));
+      b.addEventListener('click', () => openItem('member', n.id, n.name));
+      people.appendChild(b);
+    });
+    header.appendChild(people);
+
+    if (ui.answered) {
+      cardEl.replaceChildren(header);
+      renderAnswered(lang);
+      return;
+    }
+    if (!pending.length) {
+      const empty = document.createElement('div');
+      empty.className = 'q-hint';
+      empty.textContent = F.tr('没有待定问题', lang);
+      cardEl.replaceChildren(header, empty);
+      return;
+    }
+    const current = pending.find((q) => q.qid === ui.qid) || pending[0];
+    if (ui.qid !== current.qid) ui = { ...ui, qid: current.qid };
+    const marker = renderQuestion(current, pending.filter((q) => q.qid !== current.qid), lang, header, editor);
+    if (marker) F.replaceAround(editor.parentNode, marker);
+    else cardEl.replaceChildren(header);
+  }
+
+  function render(spring) {
+    const lang = F.state.lang;
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    const nodes = F.memberView(F.state.board, F.state.members);
+    const pending = P.pendingQuestions(F.state.board, answeredIds());
+    // 刚进弹一下那一帧，先量现在这条胶囊有多宽再换内容：弹一下至少比它宽一圈。
+    // 弹着的时候不动它（每三秒还会重画一次），离开弹一下才撤。
+    if (ui.phase === 'bump') {
+      if (lastPhase !== 'bump') {
+        const bumpMin = P.bumpMinWidth(lastPhase, ui.phase, capsuleEl.getBoundingClientRect().width);
+        capsuleEl.style.minWidth = bumpMin ? `${bumpMin}px` : '';
+      }
+    } else {
+      capsuleEl.style.minWidth = '';
+    }
+    lastPhase = ui.phase;
+    const open = ui.phase === 'open';
+    const thin = ui.phase === 'rest' && pending.length === 0;
+    islandEl.classList.toggle('has-notch', hasNotch);
+    islandEl.classList.toggle('phase-rest', ui.phase === 'rest');
+    islandEl.classList.toggle('phase-bump', ui.phase === 'bump');
+    islandEl.classList.toggle('phase-open', open);
+    islandEl.classList.toggle('thin', thin);
+    capsuleEl.hidden = open;
+    cardEl.hidden = !open;
+    if (open) renderCard(nodes, pending, lang);
+    else renderCapsule(nodes, pending, lang);
+    // 进出两步确认时卡片轻轻按一下，像被点住了。
+    if (open && ui.confirming !== wasConfirming && cardEl.animate && !F.prefersReducedMotion()) {
+      cardEl.animate(
+        [{ transform: 'scale(.985)' }, { transform: 'scale(1)' }],
+        { duration: 280, easing: 'cubic-bezier(.2, 1, .3, 1)' },
+      );
+    }
+    wasConfirming = ui.confirming;
+    // 先撤掉上一回钉的宽度再量，不然内容变窄了这块还停在上一回的宽度上。
+    islandEl.style.width = '';
+    const r = islandEl.getBoundingClientRect();
+    const w = Math.ceil(r.width);
+    // 窗口是按整像素摆的。量完把宽度钉成整数：内容自己带半个点的小数时，居中以后会从窗口边上偏出半个点。
+    // 有刘海又没待定时宽度就是刘海的宽度，归样式管，这里不钉。
+    if (!(hasNotch && thin)) islandEl.style.width = `${w}px`;
+    currentAnchor = measureAnchor(r, w, !open && !thin);
+    reportSize(w, Math.ceil(r.height), Boolean(spring) && !F.prefersReducedMotion(), currentAnchor);
+    placeAnchor();
+  }
+
+  function scheduleLeave() {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => {
+      if (!inside && !document.activeElement?.matches('.other-input')) dispatch({ type: 'pointerLeave' });
+    }, P.LEAVE_DWELL_MS);
+  }
+
+  window.FleetIsland = {
+    metrics(m) {
+      hasNotch = Boolean(m && m.hasNotch);
+      const min = Math.max(0, Number(m && m.minWidth) || 0);
+      const notchW = hasNotch ? Math.max(0, Number(m && m.notchWidth) || 0) : 0;
+      const notchH = hasNotch ? Math.max(0, Number(m && m.notchHeight) || 0) : 0;
+      islandEl.style.setProperty('--island-min', `${min}px`);
+      islandEl.style.setProperty('--notch-w', `${notchW}px`);
+      islandEl.style.setProperty('--notch-h', `${notchH}px`);
+      lastSize = '';
+      lastCardKey = '';
+      lastCapsuleKey = '';
+      if (!booted) {
+        booted = true;
+        // 窗口一出来就占刘海那么大：第一下是从刘海往两边长（原生那边也是这么摆的）。没刘海时居中，不用管起点。
+        lastW = hasNotch ? notchW : 0;
+        lastAnchor = notchW / 2;
+      }
+      if (!hasNotch) {
+        clearTimeout(glideTimer);
+        glide = null;
+      }
+      placeAnchor();
+      render(false);
+    },
+    hover(insideNow) {
+      inside = Boolean(insideNow);
+      clearTimeout(leaveTimer);
+      leaveTimer = null;
+      if (inside) {
+        dispatch({ type: 'pointerEnter' });
+      } else {
+        scheduleLeave();
+      }
+    },
+  };
+
+  window.addEventListener('resize', placeAnchor);
+  capsuleEl.addEventListener('click', () => {
+    if (ui.phase !== 'open') dispatch({ type: 'click' }, true);
+  });
+
+  F.state.mode = 'island';
+  F.state.onUpdate = () => {
+    const prev = seenBoard;
+    seenBoard = F.state.board;
+    const alerts = P.islandNotices(prev, F.state.board);
+    render(false);
+    if (prev && alerts.length) pushNotice(alerts[0]);
+  };
+  render(false);
+
+  const params = new URLSearchParams(window.location.search);
+  const qBoard = params.get('board');
+  if (qBoard) F.setBoard(qBoard);
+})();
+</script>
+</body>
+</html>

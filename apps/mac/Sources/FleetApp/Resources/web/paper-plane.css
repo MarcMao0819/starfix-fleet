@@ -1,0 +1,317 @@
+/* 纸飞机：发话的排队、送达、追回。
+   颜色全用 client.css 顶上那套记号（跟主题走）；落在成员栏那种深色玻璃上的闪光用系统层的颜色。
+   只动 transform 和 opacity。图层只在有飞机时才存在。 */
+
+.pp-layer {
+  /* 纸是白的，两种主题都一样；深浅靠往里掺一点冷灰。失败、被打下来时换纸色。 */
+  --pp-paper: #FFFFFF;
+  --pp-shade: #56627A;
+  --pp-trail: color-mix(in srgb, var(--acc, #2F6BFF) 38%, transparent);
+  --pp-spark: var(--acc, #2F6BFF);
+  --pp-ring: var(--done, #0B8A5E);
+  --pp-fire: var(--warm, #BF5B34);
+  --pp-smoke: var(--faint, #9BA1AB);
+  --pp-sam: var(--ink2, #3A3E46);
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+/* ---------- 飞机 ---------- */
+.pp-plane {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+}
+.pp-body {
+  position: absolute;
+  left: -17px;
+  top: -17px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  transition: transform .12s var(--ease, ease-out);
+}
+.pp-glyph {
+  width: 28px;
+  height: 28px;
+  overflow: visible;
+  /* 影子不带方向：飞机一直在转，带方向的影子会跟着转，光就乱了。 */
+  filter: drop-shadow(0 0 1px rgba(20, 28, 48, .32)) drop-shadow(0 0 4px rgba(20, 28, 48, .2));
+}
+.pp-wing-a { fill: var(--pp-paper); }
+.pp-flap-a { fill: color-mix(in srgb, var(--pp-paper) 88%, var(--pp-shade)); }
+.pp-keel { fill: color-mix(in srgb, var(--pp-paper) 52%, var(--pp-shade)); }
+.pp-flap-b { fill: color-mix(in srgb, var(--pp-paper) 72%, var(--pp-shade)); }
+.pp-wing-b { fill: color-mix(in srgb, var(--pp-paper) 84%, var(--pp-shade)); }
+.pp-rim, .pp-fold, .pp-spine { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.pp-rim { stroke: color-mix(in srgb, var(--pp-shade) 62%, transparent); stroke-width: .7; }
+.pp-fold { stroke: color-mix(in srgb, var(--pp-shade) 34%, transparent); stroke-width: .55; }
+.pp-spine { stroke: color-mix(in srgb, var(--pp-shade) 55%, transparent); stroke-width: .6; }
+
+/* 尾迹：一道越来越细、越来越淡的气流。 */
+.pp-body::before {
+  content: '';
+  position: absolute;
+  right: 28px;
+  top: 50%;
+  width: 22px;
+  height: 2px;
+  margin-top: -1px;
+  background: linear-gradient(90deg, transparent, var(--pp-trail));
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+}
+.pp-plane[data-phase="failed"] { --pp-paper: color-mix(in srgb, var(--hot, #D4373C) 26%, #FFFFFF); --pp-trail: transparent; }
+.pp-plane[data-phase="shot"] { --pp-paper: #C4C9D3; --pp-trail: transparent; }
+.pp-plane[data-phase="recalled"] { --pp-trail: transparent; }
+
+/* 能拽的才接鼠标；撤不了的也接，为了能告诉人为什么。 */
+.pp-plane[data-grab="yes"] .pp-body { pointer-events: auto; cursor: grab; }
+.pp-plane[data-grab="no"] .pp-body { pointer-events: auto; cursor: not-allowed; }
+.pp-plane[data-grab="yes"] .pp-body:hover { transform: scale(1.18); }
+.pp-plane.is-held .pp-body { cursor: grabbing; transform: scale(1.34); }
+.pp-plane.is-held .pp-body::before,
+.pp-plane.is-parked .pp-body::before,
+.pp-plane.is-pending .pp-body::before { display: none; }
+.pp-plane.is-held .pp-glyph { filter: drop-shadow(0 6px 10px rgba(10, 16, 36, .3)); }
+.pp-plane.is-pending .pp-glyph { animation: pp-wait 1s ease-in-out infinite; }
+/* Only a holding plane fades into its rest position. A queued marker follows its bubble immediately. */
+.pp-plane.is-parked[data-phase="holding"] { animation: pp-fade .22s ease-out both; }
+
+/* 超过八架：剩下的记个数。样子同移动模式的名字标签。 */
+.pp-more {
+  position: absolute;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--acc-fill, #2F6BFF);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--acc-fill, #2F6BFF) 45%, transparent);
+  color: #fff;
+  font: 600 12px/20px var(--font, system-ui, sans-serif);
+  font-variant-numeric: tabular-nums;
+  animation: pp-fade .2s ease-out both;
+}
+
+/* 提示牌：深色玻璃胶囊，同成员栏的小提示牌。 */
+.pp-tip {
+  position: absolute;
+  max-width: min(22rem, calc(100vw - 16px));
+  padding: 0 12px;
+  border-radius: 14px;
+  background: rgba(22, 23, 27, .9);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, .26), inset 0 0 0 .5px rgba(255, 255, 255, .18);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  color: #fff;
+  font: 600 12px/28px var(--font, system-ui, sans-serif);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  animation: pp-fade .14s ease-out both;
+}
+
+/* 排队飞机的提示牌：三行——谁给谁·排了多久 / 话的前几个字 / 在对方输入框排队［撤回］。
+   牌自己接鼠标（图层本身不接），人才走得上去点「撤回」。 */
+.pp-tip.is-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 11rem;
+  padding: 8px 12px 9px;
+  border-radius: 12px;
+  font: 500 12px/1.35 var(--font, system-ui, sans-serif);
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  pointer-events: auto;
+  cursor: default;
+  user-select: none;
+}
+.pp-tip-head { font-weight: 600; opacity: .95; }
+.pp-tip-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: rgba(255, 255, 255, .78);
+  word-break: break-word;
+}
+.pp-tip-foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, .72);
+}
+.pp-tip-btn {
+  appearance: none;
+  flex: none;
+  margin: 0;
+  padding: 2px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font: 600 12px/18px var(--font, system-ui, sans-serif);
+  cursor: pointer;
+  transition: background .12s, transform .08s;
+}
+.pp-tip-btn:hover { background: rgba(255, 255, 255, .26); }
+.pp-tip-btn:active { background: rgba(255, 255, 255, .34); transform: scale(.96); }
+.pp-tip-btn:focus-visible { outline: 2px solid var(--acc, #2F6BFF); outline-offset: 1px; }
+/* 放在最后：牌是 flex，藏起来要压过它。 */
+.pp-tip[hidden] { display: none; }
+
+/* 拽着飞机时输入框上的落点：同「拖文件进来」。 */
+.pp-drop {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--acc, #2F6BFF);
+  background: color-mix(in srgb, var(--acc, #2F6BFF) 4%, transparent);
+  opacity: .55;
+  transition: opacity .12s, background .12s;
+}
+.pp-drop.is-over { opacity: 1; background: color-mix(in srgb, var(--acc, #2F6BFF) 9%, transparent); }
+
+/* ---------- 导弹 ---------- */
+.pp-missile { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
+.pp-missile::before {            /* 弹体 */
+  content: '';
+  position: absolute;
+  left: -5px;
+  top: -1.5px;
+  width: 9px;
+  height: 3px;
+  border-radius: 1.5px 3px 3px 1.5px;
+  background: var(--pp-fire);
+}
+.pp-missile::after {             /* 尾焰 */
+  content: '';
+  position: absolute;
+  right: 5px;
+  top: -1px;
+  width: 16px;
+  height: 2px;
+  border-radius: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--pp-fire) 65%, transparent));
+}
+.pp-missile.is-sam::before { left: -7px; top: -2px; width: 13px; height: 4px; border-radius: 2px 4px 4px 2px; background: var(--pp-sam); box-shadow: inset -3px 0 0 var(--hot, #D4373C); }
+.pp-missile.is-sam::after { right: 7px; top: -1.5px; width: 44px; height: 3px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--pp-smoke) 75%, transparent)); filter: blur(.5px); }
+
+/* 打中的一点亮光、三口烟、打下来的那一下。 */
+.pp-spark, .pp-smoke, .pp-burst { position: absolute; width: 0; height: 0; }
+.pp-spark::before {
+  content: '';
+  position: absolute;
+  left: -9px;
+  top: -9px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--pp-fire);
+  animation: pp-ring .4s ease-out both;
+}
+.pp-smoke::before {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pp-smoke);
+  animation: pp-smoke .86s ease-out both;
+}
+.pp-burst::before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 2px solid var(--hot, #D4373C);
+  animation: pp-ring .52s ease-out both;
+}
+.pp-burst::after {
+  content: '';
+  position: absolute;
+  left: -15px;
+  top: -15px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: repeating-conic-gradient(var(--pp-fire) 0 5deg, transparent 5deg 45deg);
+  -webkit-mask-image: radial-gradient(circle, transparent 5px, #000 6px, #000 14px, transparent 15px);
+  mask-image: radial-gradient(circle, transparent 5px, #000 6px, #000 14px, transparent 15px);
+  animation: pp-rays .46s ease-out both;
+}
+
+/* ---------- 送达的那一下 bling ---------- */
+.pp-bling { --pp-size: 36px; position: absolute; width: 0; height: 0; }
+.pp-bling.on-glass { --pp-spark: #FFFFFF; --pp-ring: #40DB87; }
+.pp-ring {
+  position: absolute;
+  left: calc(var(--pp-size) / -2);
+  top: calc(var(--pp-size) / -2);
+  width: var(--pp-size);
+  height: var(--pp-size);
+  border-radius: 50%;
+  border: 1.5px solid var(--pp-ring);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--pp-ring) 45%, transparent);
+  animation: pp-halo .72s cubic-bezier(.2, .8, .2, 1) both;
+}
+.pp-glint {
+  position: absolute;
+  left: calc(var(--pp-size) / -2);
+  top: calc(var(--pp-size) / -2);
+  width: var(--pp-size);
+  height: var(--pp-size);
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, .95), rgba(255, 255, 255, 0) 62%);
+  animation: pp-glint .46s ease-out both;
+}
+.pp-star {
+  position: absolute;
+  background: var(--pp-spark);
+  clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%);
+  animation: pp-twinkle .62s cubic-bezier(.2, .8, .2, 1) both;
+}
+.pp-star.s1 { width: 17px; height: 17px; left: calc(var(--pp-size) * .34); top: calc(var(--pp-size) * -.78); animation-delay: .05s; }
+.pp-star.s2 { width: 11px; height: 11px; left: calc(var(--pp-size) * -.86); top: calc(var(--pp-size) * -.3); animation-delay: .17s; }
+.pp-star.s3 { width: 8px; height: 8px; left: calc(var(--pp-size) * .52); top: calc(var(--pp-size) * .32); animation-delay: .27s; }
+.pp-bling.is-soft .pp-star, .pp-bling.is-soft .pp-glint { display: none; }
+.pp-bling.is-soft .pp-ring { animation: pp-soft .9s ease-out both; }
+
+@keyframes pp-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pp-wait { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@keyframes pp-ring { from { transform: scale(.25); opacity: 1; } to { transform: scale(1.15); opacity: 0; } }
+@keyframes pp-rays { from { transform: scale(.3) rotate(0); opacity: 1; } to { transform: scale(1.25) rotate(24deg); opacity: 0; } }
+@keyframes pp-smoke {
+  from { transform: translate(0, 0) scale(.7); opacity: .55; }
+  to { transform: translate(-4px, -9px) scale(2.5); opacity: 0; }
+}
+@keyframes pp-halo { 0% { transform: scale(.72); opacity: 0; } 22% { opacity: 1; } 100% { transform: scale(1.62); opacity: 0; } }
+@keyframes pp-twinkle {
+  0% { transform: scale(0) rotate(-30deg); opacity: 0; }
+  40% { transform: scale(1.15) rotate(8deg); opacity: 1; }
+  100% { transform: scale(0) rotate(40deg); opacity: 0; }
+}
+@keyframes pp-glint { 0% { opacity: 0; } 30% { opacity: .85; } 100% { opacity: 0; } }
+@keyframes pp-soft { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
+
+/* 系统开了「减少动态效果」：不飞、不闪，只淡入淡出。绕飞和导弹在脚本里已经不起。 */
+@media (prefers-reduced-motion: reduce) {
+  .pp-body { transition: none; }
+  .pp-plane.is-pending .pp-glyph { animation: none; opacity: .5; }
+  .pp-ring { animation: pp-soft .9s ease-out both; }
+  .pp-star, .pp-glint { display: none; }
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>安装 Starfix</title>
+    <options customize="never" hostArchitectures="arm64"/>
+    <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
+    <installation-check script="supported()"/>
+    <volume-check><allowed-os-versions><os-version min="@MINIMUM@"/></allowed-os-versions></volume-check>
+    <script><![CDATA[
+        function supported() {
+            if (system.sysctl("hw.machine") === "arm64" &&
+                system.compareVersions(system.version.ProductVersion, "@MINIMUM@") >= 0) return true;
+            my.result.type = "Fatal";
+            my.result.title = "此 Mac 无法安装 Starfix";
+            my.result.message = "Starfix 需要配备苹果芯片的 Mac，系统版本须为 macOS @MINIMUM@ 或更高。";
+            return false;
+        }
+    ]]></script>
+    <conclusion file="conclusion.txt" mime-type="text/plain"/>
+    <choices-outline><line choice="app"/></choices-outline>
+    <choice id="app" visible="false"><pkg-ref id="org.multi-agent-commander.fleet.installer"/></choice>
+    <pkg-ref id="org.multi-agent-commander.fleet.installer">Starfix.pkg</pkg-ref>
+</installer-gui-script>
