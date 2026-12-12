@@ -1,47 +1,169 @@
-# Starfix
+<p align="right"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Starfix 是一个管理 AI 编程工具会话的桌面应用。它把成员状态、对话、消息投递和待办事项放在一个看板中，并支持从 iTerm2 或 tmux 恢复工作会话。此源码基于 Starfix 第 2010 版。
+<h1 align="center">Starfix</h1>
 
-## 构建 macOS 应用
+<p align="center"><b>Direct a team of AI coding agents from your Mac.</b></p>
 
-需要 macOS 14 或更新版本、Swift 6.2 或更新版本的 Apple 工具链、Git 和 Python 3.12。终端集成功能按需安装 iTerm2 或 tmux。打包需要可下载 Swift 依赖，或已有可用的 SwiftPM 缓存。
+<p align="center">
+  <a href="#try-it-in-3-minutes">Quick start</a> ·
+  <a href="docs/README.md">Documentation</a> ·
+  <a href="docs/demo/">Demo page</a> ·
+  <a href="LICENSE">MIT License</a>
+</p>
 
-在仓根运行：
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/hero-animated-mobile-dark.svg">
+    <source media="(max-width: 600px)" srcset="docs/assets/readme/en/hero-animated-mobile-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/hero-animated-dark.svg">
+    <img src="docs/assets/readme/en/hero-animated-light.svg" width="100%" alt="Illustration of the Starfix window: a roster of captains and crew members on the left, a conversation in the middle, a question waiting on the Owner at the top, and quota bars that fill up.">
+  </picture>
+</p>
+
+| See who is waiting on you | Send words to the right session | See how much room is left |
+|---|---|---|
+| Members are grouped by who leads whom. Blocked work and questions for you stand out. | Every message shows whether it is queued, delivered or still unconfirmed. | Quota, token usage and context are measured apart, and a handoff card carries work to a new session. |
+
+**Try it:** `python3 scripts/fleet-board/server.py --demo` starts a read-only sample board. [Full quick start ↓](#try-it-in-3-minutes)
+
+## What it looks like
+
+The images below are illustrations built from the product's documented behavior. Screenshots of the app will replace them.
+
+**See who is waiting on you.** The roster follows who leads whom. Working, Blocked, Needs confirm and Receipt awaiting acceptance are easy to tell apart, and the Dynamic Island brings a new question to the top of the screen.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-waiting-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-waiting-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-waiting-dark.svg">
+  <img src="docs/assets/readme/en/feature-waiting-light.svg" width="100%" alt="Illustration: a roster tree with a Secretary, two captains and their crew members, each with a status label.">
+</picture>
+
+**Decide in one place.** The Owner page collects Decide, Updates and Work by team. Pick a suggested answer, write your own line, or see who each answer reached.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-matters-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-matters-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-matters-dark.svg">
+  <img src="docs/assets/readme/en/feature-matters-light.svg" width="100%" alt="Illustration: the Owner page with a question that has a recommended option, a list of updates, and work grouped by team.">
+</picture>
+
+**Send words to the right session.** Starfix checks the target and its input box before it writes. Each delivery receipt says Queued, In the recipient's queue, Delivered to the session or Delivery unconfirmed. A message still waiting in a queue can be withdrawn where the channel supports it.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-delivery-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-delivery-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-delivery-dark.svg">
+  <img src="docs/assets/readme/en/feature-delivery-light.svg" width="100%" alt="Illustration: one message moving through Sending, Queued and Delivered to the session, with a Withdraw action while it is queued.">
+</picture>
+
+**See how much room is left.** Account quota shows the 5-hour and weekly windows with reset hints. Token usage shows today's total and the rate over the last minute. The context watermark shows how full the current session is. The three never share one percentage.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-room-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-room-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-room-dark.svg">
+  <img src="docs/assets/readme/en/feature-room-light.svg" width="100%" alt="Illustration: three separate meters for quota, token usage and context watermark.">
+</picture>
+
+**Hand work to a fresh session.** With Auto handoff on, the context steward asks the old session to write a handoff card when the Handoff line is reached. A new session reads the card, and the handoff counts as done only after the new session confirms it.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-handoff-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-handoff-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-handoff-dark.svg">
+  <img src="docs/assets/readme/en/feature-handoff-light.svg" width="100%" alt="Illustration: an old session writes a handoff card, the context steward checks it, and a new session reads it and confirms.">
+</picture>
+
+## Try it in 3 minutes
+
+The sample board needs Python 3.12. Run these steps from the repository root.
+
+1. Get the full source with its Git history and open the repository root.
+2. Use a terminal where `FLEET_HOME` and `FLEET_TABLE` are not set, so the sample does not pick up an existing roster.
+3. Start the sample board:
+   ```sh
+   python3 scripts/fleet-board/server.py --demo
+   ```
+4. Open the loopback link that the terminal prints after the port line. The default port is 18840. Set `FLEET_BOARD_PORT` to use another.
+5. Browse member cards, conversations and questions waiting on the Owner, and switch between Chinese and English. This board is read-only and cannot send messages to members.
+
+**Build the Mac app.** You need macOS 14 or later, a Swift 6.2 or later toolchain, Git and Python 3.12.
 
 ```sh
 bash apps/mac/scripts/build-app.sh
 ```
 
-产物在 `apps/mac/build/`，包括 `Starfix.app`、ZIP 和 DMG。构建脚本用本仓提交数和短提交号生成「关于 Starfix」的版本信息。局域网更新地址可用 `FLEET_UPDATE_URL` 指定，格式示例为 `http://<your-mac>.local:8790/`。
+The app, ZIP and DMG land in `apps/mac/build/`. On first launch, setup checks for `tmux`, `python3` and at least one of `claude`, `codex`, `cursor-agent`, `agy` or `opencode`. You can then start Demo Mode before you create your own fleet. See [Getting started](docs/getting-started.en.md) for each step. The Windows commander has its own guide in [apps/windows/README.md](apps/windows/README.md).
 
-## 运行测试
+## How it works
 
-安装 Python 测试依赖 `websockets`，并把 `python3`、`tmux` 和 macOS 系统工具放在 PATH 中。以下命令为会话测试创建独立的 HOME、临时目录和舰队目录。
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/how-it-works-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/how-it-works-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/how-it-works-dark.svg">
+  <img src="docs/assets/readme/en/how-it-works-light.svg" width="100%" alt="Diagram: the Owner picks a recipient, Starfix looks the member up in the roster, sends through an iTerm2 tab, a tmux pane or a desktop app adapter to the target session, and records a delivery receipt.">
+</picture>
 
-```sh
-test_root="$(mktemp -d)"
-mkdir -p "$test_root/home" "$test_root/tmp" "$test_root/fleet"
-env -u GITNEXUS_MCP_BEARER_TOKEN -u CLAUDE_CODE_MESSAGING_TOKEN \
-  env -i HOME="$test_root/home" TMPDIR="$test_root/tmp" \
-  PATH="$PATH:/usr/sbin:/sbin" TZ=Asia/Singapore \
-  FLEET_HOME="$test_root/fleet" FLEET_TEST_ISOLATED=1 \
-  PYTHONPATH="$PWD/scripts" \
-  python3 -m unittest discover -s scripts/sessions -p 'test_*.py'
-```
+The Owner decides. A captain leads a team, splits and dispatches tasks, and handles acceptance. Crew members do the work and hand back receipts. A Secretary can coordinate the whole fleet.
 
-Python 语法检查用 `python3 -m compileall -q scripts`。macOS Swift 测试用 `bash apps/mac/scripts/test.sh`。
+When you send a message, Starfix looks the member up in the roster and uses the channel that member is bound to: an iTerm2 tab, a tmux pane or a desktop app adapter. The message can wait in a local queue or in the recipient's own queue. Without enough evidence, the receipt stays at Delivery unconfirmed. Delivered to the session means the words arrived. It does not mean the task is done, which is what acceptance is for.
 
-## 提 issue
+## Supported coding agents
 
-- 附「关于 Starfix」里的 build 号和对应提交号，并注明系统与相关工具版本。
-- 写清从哪个页面或命令开始、依次做了什么、期望看到什么和实际看到什么。
-- 只附与复现有关的日志片段。提交前去掉人名、路径、会话号、地址和凭据。
+| Program | What works today |
+|---|---|
+| Claude Code | Create, import, read conversation and busy state, send in the terminal, check queue and delivery. Eligible members can switch seats. |
+| Codex CLI | Create, import, read conversation and busy state, send, check the queue and resume. Behavior depends on the program version. |
+| Cursor CLI (`cursor-agent`) | Create and import, read conversation and tool activity. Restart-style handoff when the original terminal can be verified. |
+| agy | Create and import, read session data, busy and confirm states. Delivery and handoff have dedicated handling. |
+| OpenCode | Create and import, read local models and session records, deliver and queue where supported. |
+| GLM | Started through Codex's GLM configuration, which must be present. |
+| MiniMax | Added through OpenCode with local model entries for M4 and M3.1-Flash. |
+| Codex Desktop | Create or register local conversations, read history and busy state, send to the next turn. |
+| Gemini Desktop | Create or import. Usually through a local MCP queue with claim, progress, result, files and withdraw before claim. |
+| Cursor Desktop | Read-only import of existing conversations. |
+| Gemini CLI, Kimi, ZCode, dsh | Reading layer only: session records, busy and confirm states. |
 
-## 提 PR
+Not supported today: creating or sending in Cursor Desktop, and inserting into the current turn of Codex Desktop. Details are in [Concepts](docs/concepts.en.md#coding-agents).
 
-- 从主干开分支，每个 PR 只做一件事。
-- 附相应测试，在 PR 说明里写清改了什么、怎么验、结果如何。
-- 维护者审核和独立复审都通过后再由维护者合并，关闭自动合并。
-- 合并后按正式发版流程跑全套测试，主干只与正式发版对齐。
+## Compared with watching terminals yourself
 
-许可证见 [LICENSE](LICENSE)。
+| | A row of terminals, watched by hand | With Starfix |
+|---|---|---|
+| Who needs you | Look through each window | One roster with states. Questions come to the top of the screen. |
+| Sending a message | Find the window, check the input box, paste | Pick a member. Starfix checks the target first and holds the message if a draft or a confirm menu is open. |
+| Did it arrive | Scroll back later | A delivery receipt for each recipient |
+| Running out of room | Check each tool on its own | Quota, token usage and context watermark side by side |
+| A session gets too long | Copy notes into a new session by hand | Auto handoff writes a handoff card the new session reads |
+| Another computer | Open a remote shell on each | Read remote boards over SSH. Sending needs a paired, authorized host. |
+
+## Documentation
+
+- **Start here:** [Getting started](docs/getting-started.en.md) · [Concepts](docs/concepts.en.md)
+- **Daily use:** [Common tasks](docs/usage.en.md) · [FAQ](docs/faq.en.md) · [Troubleshooting](docs/troubleshooting.en.md)
+- **Topics:** [tmux members](docs/tmux-members.en.md) · [Codex Desktop](docs/codex-desktop.en.md) · [Gemini Desktop](docs/gemini-desktop.en.md) · [Daily report](docs/daily-report.en.md) · [Context steward](scripts/steward/README.en.md) · [Sample board](scripts/fleet-board/README.en.md)
+- **All pages:** [docs/README.md](docs/README.md)
+
+## Roadmap
+
+In progress:
+
+- Full terminal integration for Gemini CLI, Kimi, ZCode and dsh. The reading layer exists.
+- Substitution after a quota alert. The button, its conditions and the checks exist. Automatic switching is not complete.
+
+Not supported today:
+
+- Creating conversations or sending messages in Cursor Desktop.
+- Inserting a message into the current turn of Codex Desktop. Messages queue for the next turn.
+- Attaching files directly in a Chat Room. Send them from Conversation instead.
+
+Whether and when these ship has not been decided. See [the roadmap page](docs/roadmap.en.md).
+
+## Contributing
+
+Issues and pull requests are welcome. Before you open one, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Report security problems as described in [SECURITY.md](SECURITY.md), not in a public issue.
+
+## License
+
+Starfix is released under the [MIT License](LICENSE).
