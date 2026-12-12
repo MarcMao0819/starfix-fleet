@@ -54,7 +54,6 @@
 - [上下文管家](../scripts/steward/README.md)
 - [样例看板](../scripts/fleet-board/README.md)
 - [环境与样例数据](../scripts/README-env.md)
-- [OpenCode 固定配置](blueprint/opencode-profiles.md)
 - [术语](glossary.md)
 - [Mac 应用的构建与检查](../apps/mac/README.md)
 - [Windows 指挥台](../apps/windows/README.md)
