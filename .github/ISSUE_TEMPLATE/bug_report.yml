@@ -1,0 +1,54 @@
+name: Bug report · 问题报告
+description: Something in Starfix does not work as described. 程序行为和说明不符。
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before you submit, remove names, paths, session IDs, addresses and credentials from everything you paste.
+        提交前，请从贴出的内容里去掉人名、路径、会话号、地址和凭据。
+        Report security problems as described in SECURITY.md, not here.
+        安全问题请按 SECURITY.md 报告，不要发在这里。
+  - type: input
+    id: build
+    attributes:
+      label: Build and commit · 构建号和提交号
+      description: From About Starfix. 在「关于 Starfix」里查看。
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System and tool versions · 系统和相关工具版本
+      description: macOS version, and the coding agent, tmux or iTerm2 versions involved. 系统版本，以及涉及的编程助手、tmux 或 iTerm2 的版本。
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · 复现步骤
+      description: Start from a page or a command, then list what you did in order. 从哪个页面或命令开始，依次做了什么。
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result · 期望看到
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result · 实际看到
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log excerpt · 相关日志片段
+      description: Only the lines that matter for reproducing the problem. 只贴和复现有关的几行。
+      render: text
