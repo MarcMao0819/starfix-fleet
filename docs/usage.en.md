@@ -48,6 +48,13 @@ To add a remote host, enter a name, the SSH connection details and the board por
 
 Sending to a remote member also depends on whether that host has turned on and authorized pairing. A remote reader never gains management actions on your Mac this way.
 
+This lets colleagues on the same local network work together with your fleet:
+
+- The colleague decides whether your words go straight to a member or always to their Secretary.
+- Register a colleague’s Secretary to see your exchanges, messages waiting to go out and their reports.
+- While the colleague is offline, words wait in the queue. The delivery receipt tells apart reaching their computer and being picked up there. Without enough evidence it stays at Delivery unconfirmed.
+- Paired Macs on compatible versions can pass update packages, and the receiving Mac checks each package. A local network update source can be set up too.
+
 ## Interface
 
 Choose the Full window, the Minimal floating window, a docked Member bar or a Floating composer. Modules can be split out, and positions are saved per screen layout. The interface supports Chinese and English.
