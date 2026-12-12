@@ -1,0 +1,9 @@
+blank_issues_enabled: false
+# 仓库公开并开了讨论区后，取消下面几行的注释。
+# contact_links:
+#   - name: Questions · 使用问题
+#     url: https://github.com/MarcMao0819/starfix-fleet/discussions/categories/q-a
+#     about: Ask how to use Starfix. 使用问题请到讨论区。
+#   - name: Security report · 安全问题
+#     url: https://github.com/MarcMao0819/starfix-fleet/security/advisories/new
+#     about: Report privately. Do not open a public issue. 私下报告，不要开公开议题。

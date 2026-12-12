@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Starfix demo</title>
+<style>
+:root{
+  --bg:#f6f8fa;--panel:#fff;--panel2:#f6f8fa;--border:#d0d7de;--text:#1f2328;--muted:#59636e;
+  --accent:#5a4bd1;--accentbg:#ece9ff;--green:#1a7f37;--greenbg:#dafbe1;--amber:#875800;--amberbg:#fff1c5;
+  --purple:#7442d4;--purplebg:#f3ebff;--blue:#0969da;--bluebg:#ddf4ff;--red:#cf222e;--redbg:#ffebe9;
+  --gray:#59636e;--graybg:#eaeef2;--island:#111418;--onaccent:#fff;
+  --font:-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue",Arial,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#161b22;--panel:#0d1117;--panel2:#161b22;--border:#30363d;--text:#e6edf3;--muted:#9198a1;
+  --accent:#a59cff;--accentbg:#2a2553;--green:#3fb950;--greenbg:#12301b;--amber:#d29922;--amberbg:#3a2a07;
+  --purple:#bc8cff;--purplebg:#2e1f4d;--blue:#58a6ff;--bluebg:#0c2d4d;--red:#ff7b72;--redbg:#4a1615;
+  --gray:#9198a1;--graybg:#262c34;--island:#000;--onaccent:#0d1117;}}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--text);font:15px/1.45 var(--font);display:flex;flex-direction:column}
+button{font:inherit;color:inherit;cursor:pointer}
+.note{padding:8px 16px;font-size:13px;color:var(--muted);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.note b{color:var(--text)}
+.note .sp{flex:1}
+.tbtn{border:1px solid var(--border);background:var(--panel);border-radius:8px;padding:3px 10px;font-size:13px}
+.win{flex:1;min-height:0;margin:0 16px 16px;border:1px solid var(--border);border-radius:14px;background:var(--panel);display:grid;grid-template-rows:52px 1fr;overflow:hidden;position:relative}
+.bar{display:flex;align-items:center;gap:14px;padding:0 16px;background:var(--panel2);border-bottom:1px solid var(--border)}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:var(--border);display:block}
+.brand{font-weight:700;font-size:17px}
+.quota{margin-left:auto;display:grid;grid-template-columns:auto 180px auto;gap:2px 8px;align-items:center;font-size:12px;color:var(--muted);cursor:pointer;padding:4px 6px;border-radius:8px}
+.quota:hover{background:var(--graybg)}
+.track{height:8px;background:var(--graybg);border-radius:4px;overflow:hidden}
+.fill{height:100%;background:var(--accent);border-radius:4px;transition:width .8s}
+.fill.warn{background:var(--amber)}
+.island{position:absolute;left:50%;top:8px;transform:translateX(-50%);background:var(--island);color:#fff;border-radius:20px;min-width:260px;height:36px;display:flex;align-items:center;gap:10px;padding:0 18px;font-weight:600;font-size:14px;transition:all .35s cubic-bezier(.3,1.4,.5,1);z-index:5;cursor:pointer;white-space:nowrap}
+.island.hidden{opacity:0;transform:translateX(-50%) translateY(-24px) scale(.85);pointer-events:none}
+.island .d{width:10px;height:10px;border-radius:50%;background:#bc8cff;animation:pulse 1.4s infinite}
+.island.open{height:auto;min-width:440px;border-radius:26px;padding:16px 20px;flex-direction:column;align-items:stretch;white-space:normal;cursor:default}
+.island .head{display:flex;align-items:center;gap:10px;color:#b7bdc8;font-size:13px}
+.island .q{font-size:17px;margin:8px 0 10px;color:#fff}
+.island .opt{display:flex;justify-content:space-between;width:100%;text-align:left;background:rgba(255,255,255,.08);border:2px solid transparent;border-radius:10px;padding:8px 12px;margin:0 0 6px;color:#fff;font-weight:500}
+.island .opt.sel{border-color:#bc8cff;background:rgba(255,255,255,.16)}
+.island .rec{background:#bc8cff;color:#000;border-radius:10px;padding:0 8px;font-size:12px;font-weight:700}
+.island .row{display:flex;justify-content:space-between;align-items:center;margin-top:6px;color:#b7bdc8;font-size:13px}
+.island .ok{background:#fff;color:#000;border:0;border-radius:16px;padding:5px 16px;font-weight:700}
+.island .ok:disabled{opacity:.4;cursor:default}
+@keyframes pulse{50%{opacity:.35}}
+.main{display:grid;grid-template-columns:290px 1fr 320px;min-height:0}
+.side{background:var(--panel2);border-right:1px solid var(--border);overflow:auto;padding:10px 8px}
+.side h4,.right h4{margin:6px 10px 8px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.m{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;text-align:left;padding:7px 10px;border-radius:8px}
+.m:hover{background:var(--graybg)}.m.on{background:var(--accentbg)}
+.m .dot{width:10px;height:10px;border-radius:50%;flex:none}
+.m .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.m.l0 .n{font-weight:700}.m.l1{padding-left:30px}.m.l2{padding-left:50px}
+.chip{font-size:11.5px;font-weight:600;border-radius:12px;padding:1px 8px;white-space:nowrap}
+.c-green{color:var(--green);background:var(--greenbg)}.c-amber{color:var(--amber);background:var(--amberbg)}
+.c-purple{color:var(--purple);background:var(--purplebg)}.c-blue{color:var(--blue);background:var(--bluebg)}
+.c-gray{color:var(--gray);background:var(--graybg)}.c-red{color:var(--red);background:var(--redbg)}.c-accent{color:var(--accent);background:var(--accentbg)}
+.d-green{background:var(--green)}.d-amber{background:var(--amber)}.d-purple{background:var(--purple)}.d-blue{background:var(--blue)}.d-gray{background:var(--gray)}
+.pulse{animation:pulse 1.4s infinite}
+.chat{display:grid;grid-template-rows:auto 1fr auto;min-height:0}
+.chat header{padding:12px 18px;border-bottom:1px solid var(--border);display:flex;align-items:baseline;gap:10px}
+.chat header b{font-size:16px}.chat header span{color:var(--muted);font-size:13px}
+.log{overflow:auto;padding:16px 18px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:78%;padding:9px 13px;border-radius:14px;border:1px solid var(--border);background:var(--panel2);animation:in .35s ease-out}
+.msg.me{align-self:flex-end;background:var(--accent);color:var(--onaccent);border-color:transparent}
+.msg .who{font-size:12px;font-weight:700;color:var(--muted);margin-bottom:2px}
+.msg.me .who{color:inherit;opacity:.8}
+.msg.rcpt{font-family:var(--mono);font-size:13.5px}
+.state{align-self:flex-end;font-size:12px;font-weight:600;margin-top:-6px;display:flex;gap:8px;align-items:center}
+.state button{border:1px solid var(--border);background:var(--panel);border-radius:6px;font-size:12px;padding:0 8px}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.comp{display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--border)}
+.comp input{flex:1;border:1px solid var(--border);border-radius:10px;padding:9px 12px;background:var(--panel);color:var(--text);font:inherit}
+.comp button{border:0;background:var(--accent);color:var(--onaccent);border-radius:10px;padding:0 16px;font-weight:600}
+.right{border-left:1px solid var(--border);overflow:auto;padding:10px 12px}
+.card{border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin:0 0 10px;background:var(--panel2);animation:in .35s ease-out}
+.card.q{background:var(--purplebg);border-color:var(--purple)}
+.card .from{font-size:12px;font-weight:700;color:var(--purple)}
+.card .t{font-weight:600;margin:2px 0 8px}
+.card .o{display:flex;justify-content:space-between;width:100%;border:1px solid var(--border);background:var(--panel);border-radius:8px;padding:6px 10px;margin-bottom:6px;text-align:left}
+.card .o.sel{outline:2px solid var(--purple)}
+.card .acts{display:flex;gap:8px;align-items:center}
+.card .acts button{border:0;background:var(--purple);color:var(--panel);border-radius:8px;padding:4px 12px;font-weight:700}
+.card .acts button:disabled{opacity:.4}
+.upd{font-size:13px;color:var(--muted);padding:4px 10px}
+.team{display:flex;justify-content:space-between;font-size:13px;padding:5px 10px;border-bottom:1px solid var(--border)}
+.team code{font-family:var(--mono)}
+.counts{display:flex;gap:10px}.counts span{display:flex;align-items:center;gap:4px}.counts i{width:8px;height:8px;border-radius:50%;display:block}
+.pop{position:absolute;right:16px;top:58px;width:360px;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.18);z-index:6;font-size:13px}
+.pop[hidden]{display:none}
+.pop h5{margin:0 0 6px;font-size:13px}
+.pop .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pop .big{font-size:22px;font-weight:800}
+.pop small{color:var(--muted)}
+@media (max-width:900px){.main{grid-template-columns:1fr}.side,.right{display:none}.quota{grid-template-columns:auto 90px auto}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="note">
+  <b>Starfix</b><span id="t-note"></span><span class="sp"></span>
+  <button class="tbtn" id="play"></button>
+  <button class="tbtn" id="lang">中文</button>
+</div>
+<div class="win">
+  <div class="bar">
+    <div class="lights"><i></i><i></i><i></i></div>
+    <div class="brand">Starfix</div>
+    <div class="quota" id="quota" title="">
+      <span id="q5l"></span><div class="track"><div class="fill" id="q5"></div></div><span id="q5v"></span>
+      <span id="qwl"></span><div class="track"><div class="fill" id="qw"></div></div><span id="qwv"></span>
+    </div>
+  </div>
+  <div class="island hidden" id="island"></div>
+  <div class="pop" id="pop" hidden></div>
+  <div class="main">
+    <nav class="side"><h4 id="t-roster"></h4><div id="roster"></div></nav>
+    <section class="chat">
+      <header><b id="chat-name"></b><span id="chat-role"></span></header>
+      <div class="log" id="log"></div>
+      <form class="comp" id="comp"><input id="inp" autocomplete="off"><button id="send"></button></form>
+    </section>
+    <aside class="right">
+      <h4 id="t-decide"></h4><div id="decide"></div>
+      <h4 id="t-updates"></h4><div id="updates"></div>
+      <h4 id="t-teams"></h4><div id="teams"></div>
+    </aside>
+  </div>
+</div>
+<script>
+"use strict";
+// All data on this page is made up for the demo. Nothing is sent anywhere.
+const S = {
+ en:{note:"Interactive demo with made-up data. Nothing here talks to a real assistant.",play:"Pause",resume:"Play",
+  roster:"Fleet",decide:"Decide",updates:"Updates",teams:"Work by team",send:"Send",ph:"Message {n}…",
+  conv:"Conversation",owner:"Owner",secretary:"Secretary",captain:"captain",primary:"primary captain",deputy:"deputy",crew:"crew member",
+  Working:"Working",Blocked:"Blocked",Idle:"Idle",Wait:"Waiting on the Owner",Receipt:"Receipt awaiting acceptance",Confirm:"Needs confirm",
+  Sending:"Sending",Queued:"Queued",InQ:"In the recipient’s queue",Delivered:"Delivered to the session",Unconf:"Delivery unconfirmed",
+  withdraw:"Withdraw",withdrawn:"Withdrawn. The text is back in the input box.",recommended:"Recommended",confirmBtn:"Confirm",answered:"Answered",
+  choose:"Choose an answer, then confirm",q5:"5 h",qw:"Week",quotaTitle:"Quota and usage",resets:"Resets in",h2:"2 h",d3:"3 d",tokensToday:"Tokens today",tokenRate:"Token rate",
+  ctx:"Context watermark",perMin:"/ min",active:"Active",waiting:"Waiting",blocked:"Blocked",quotaAlert:"Quota alert: 5 h window passed 80%",
+  receiptIn:"{n} handed back a receipt",report:"Secretary’s daily report is ready",unknown:"unknown"},
+ "zh-CN":{note:"可以点的演示页，数据都是编的，不连任何真实助手。",play:"暂停",resume:"播放",
+  roster:"舰队",decide:"等你定",updates:"要你知道",teams:"各线手上的事",send:"发送",ph:"给 {n} 说句话…",
+  conv:"对话",owner:"负责人",secretary:"书记",captain:"舰长",primary:"主舰长",deputy:"副舰长",crew:"舰员",
+  Working:"在干活",Blocked:"卡住",Idle:"闲着",Wait:"等负责人定",Receipt:"已交回执待验收",Confirm:"等你确认",
+  Sending:"发送中",Queued:"已排队",InQ:"已进对方排队",Delivered:"已送到会话",Unconf:"送达未确认",
+  withdraw:"撤回",withdrawn:"已撤回，话回到了输入框。",recommended:"推荐",confirmBtn:"确认",answered:"已答",
+  choose:"先选答，再确认",q5:"5 小时",qw:"本周",quotaTitle:"额度与用量",resets:"重置还有",h2:"2 小时",d3:"3 天",tokensToday:"今日词元",tokenRate:"词元速率",
+  ctx:"上下文水位",perMin:"/ 分钟",active:"在跟",waiting:"等人",blocked:"卡住",quotaAlert:"额度告警：5 小时档过了 80%",
+  receiptIn:"{n} 交回执了",report:"书记日报已更新",unknown:"未知"}
+};
+let lang = (navigator.language||"").startsWith("zh") ? "zh-CN" : "en";
+const tr = k => S[lang][k] || k;
+const NAMES = {en:{sec:"Secretary",A:"Captain A",B:"Captain B",C:"Captain C",c1:"crew-1",c2:"crew-2",c3:"crew-3",c4:"crew-4",d1:"deputy-1"},
+               "zh-CN":{sec:"书记",A:"舰长 A",B:"舰长 B",C:"舰长 C",c1:"舰员 1",c2:"舰员 2",c3:"舰员 3",c4:"舰员 4",d1:"副舰长 1"}};
+const nm = id => NAMES[lang][id];
+const COLOR = {Working:"green",Blocked:"amber",Idle:"gray",Wait:"purple",Receipt:"blue",Confirm:"purple"};
+const members = [
+ {id:"sec",lvl:0,role:"secretary",state:"Working",team:"—"},
+ {id:"A",lvl:0,role:"primary",state:"Working",team:"api-refactor"},
+ {id:"c1",lvl:1,role:"crew",state:"Working",team:"api-refactor"},
+ {id:"c2",lvl:1,role:"crew",state:"Working",team:"api-refactor"},
+ {id:"B",lvl:0,role:"captain",state:"Working",team:"sync-job"},
+ {id:"d1",lvl:1,role:"deputy",state:"Idle",team:"sync-job"},
+ {id:"c3",lvl:2,role:"crew",state:"Blocked",team:"sync-job"},
+ {id:"C",lvl:0,role:"captain",state:"Idle",team:"web-ui"},
+ {id:"c4",lvl:1,role:"crew",state:"Working",team:"web-ui"},
+];
+const L2 = {
+ en:{A:[["owner","Split the login fix into two tasks and keep them small."],["A","Dispatched: crew-1 takes the token refresh, crew-2 takes the error messages."],["c1","Reading the session module first."]],
+     B:[["owner","Add a retry to sync-job."],["B","crew-3 is blocked: the job has no retry setting yet. I will ask you which policy to use."]],
+     c3:[["B","Task book: add a retry to sync-job, with tests."],["c3","Blocked. Waiting for the retry policy."]],
+     sec:[["sec","Morning summary is in the daily report: 3 teams, 1 question waiting on the Owner."]],
+     C:[["C","web-ui is quiet. crew-4 is updating the settings page."]]},
+ "zh-CN":{A:[["owner","把登录修复拆成两个任务，每个都小一点。"],["A","已派单：舰员 1 做令牌刷新，舰员 2 做报错文案。"],["c1","先读会话模块。"]],
+     B:[["owner","给 sync-job 加上重试。"],["B","舰员 3 卡住了：任务还缺重试策略。我来问你选哪种。"]],
+     c3:[["B","任务书：给 sync-job 加重试，并补测试。"],["c3","卡住了，在等重试策略。"]],
+     sec:[["sec","晨报已写进日报：3 条线，1 个问题等负责人定。"]],
+     C:[["C","web-ui 这边很安静，舰员 4 在改设置页。"]]}
+};
+let logs = {}; // per member, array of entries {who,text,kind,state}
+function seedLogs(){ logs = {}; const src = L2[lang]; for(const k in src) logs[k] = src[k].map(([w,t])=>({who:w,text:t})); }
+seedLogs();
+let current = "A", quota5 = 0.58, quotaW = 0.37, tokens = 1184000, rate = 16200, ctx = 0.64, playing = true;
+let question = null, answered = null, selected = null, updates = [], tick = 0;
+const $ = id => document.getElementById(id);
+function el(tag, cls, html){ const e = document.createElement(tag); if(cls) e.className = cls; if(html!=null) e.textContent = html; return e; }
+
+function renderStatic(){
+  document.documentElement.lang = lang;
+  $("t-note").textContent = tr("note"); $("play").textContent = playing ? tr("play") : tr("resume");
+  $("lang").textContent = lang==="en" ? "中文" : "English";
+  $("t-roster").textContent = tr("roster"); $("t-decide").textContent = tr("decide");
+  $("t-updates").textContent = tr("updates"); $("t-teams").textContent = tr("teams");
+  $("send").textContent = tr("send"); $("q5l").textContent = tr("q5"); $("qwl").textContent = tr("qw");
+  $("quota").title = tr("quotaTitle");
+}
+function renderRoster(){
+  const r = $("roster"); r.textContent = "";
+  for(const m of members){
+    const b = el("button", "m l"+m.lvl + (m.id===current?" on":""));
+    const d = el("i", "dot d-"+COLOR[m.state] + (m.state==="Wait"||m.state==="Blocked"?" pulse":"")); b.append(d);
+    b.append(el("span","n", nm(m.id)));
+    if(m.role==="primary") b.append(el("span","chip c-accent", tr("primary")));
+    b.append(el("span","chip c-"+COLOR[m.state], tr(m.state)));
+    b.onclick = () => { current = m.id; renderRoster(); renderChat(); };
+    r.append(b);
+  }
+}
+function who(w){ return w==="owner" ? tr("owner") : nm(w); }
+function renderChat(){
+  const m = members.find(x=>x.id===current);
+  $("chat-name").textContent = nm(current);
+  $("chat-role").textContent = tr(m.role) + " · " + tr("conv") + (m.team!=="—" ? " · " + m.team : "");
+  $("inp").placeholder = tr("ph").replace("{n}", nm(current));
+  const log = $("log"); log.textContent = "";
+  for(const e of (logs[current]||[])){
+    const box = el("div", "msg" + (e.who==="owner"?" me":"") + (e.kind==="rcpt"?" rcpt":""));
+    box.append(el("div","who", who(e.who))); box.append(el("div","", e.text)); log.append(box);
+    if(e.state){
+      const s = el("div","state"); const c = el("span","chip c-"+({Sending:"gray",Queued:"gray",InQ:"gray",Delivered:"green",Unconf:"amber"}[e.state]), tr(e.state)); s.append(c);
+      if(e.state==="Queued"){ const w = el("button","", tr("withdraw")); w.onclick = () => withdraw(e); s.append(w); }
+      log.append(s);
+    }
+    if(e.note){ log.append(el("div","state", e.note)); }
+  }
+  log.scrollTop = log.scrollHeight;
+}
+function renderRight(){
+  const d = $("decide"); d.textContent = "";
+  if(question){
+    const c = el("div","card q");
+    c.append(el("div","from", nm(question.from))); c.append(el("div","t", question.q[lang]));
+    question.opts.forEach((o,i)=>{
+      const b = el("button","o"+(selected===i?" sel":"")); b.append(el("span","", "ABC"[i]+"  "+o[lang]));
+      if(i===0) b.append(el("span","chip c-accent", tr("recommended")));
+      b.onclick = () => { if(answered==null){ selected = i; renderRight(); renderIsland(); } };
+      c.append(b);
+    });
+    const a = el("div","acts");
+    if(answered==null){ const ok = el("button","", tr("confirmBtn")); ok.disabled = selected==null; ok.onclick = confirmAnswer; a.append(ok); a.append(el("span","upd", tr("choose"))); }
+    else a.append(el("span","chip c-green", "✓ " + tr("answered") + " " + "ABC"[answered]));
+    c.append(a); d.append(c);
+  }
+  const u = $("updates"); u.textContent = "";
+  for(const x of updates.slice(-4).reverse()) u.append(el("div","upd", "· " + x()));
+  const t = $("teams"); t.textContent = "";
+  const teams = {};
+  for(const m of members){ if(m.team==="—") continue; const k = teams[m.team] ||= {a:0,w:0,b:0}; if(m.state==="Working") k.a++; if(m.state==="Wait") k.w++; if(m.state==="Blocked") k.b++; }
+  for(const [name,k] of Object.entries(teams)){
+    const row = el("div","team"); row.append(el("code","", name));
+    const cs = el("div","counts");
+    for(const [n,col,lab] of [[k.a,"green","active"],[k.w,"purple","waiting"],[k.b,"amber","blocked"]]){ const s = el("span",""); s.title = tr(lab); const i = el("i","d-"+col); s.append(i); s.append(document.createTextNode(n)); cs.append(s); }
+    row.append(cs); t.append(row);
+  }
+}
+let islandOpen = false;
+function renderIsland(){
+  const isl = $("island"); isl.textContent = "";
+  if(!question || answered!=null && !islandOpen){ isl.classList.add("hidden"); return; }
+  isl.classList.remove("hidden");
+  if(!islandOpen){
+    isl.classList.remove("open");
+    isl.append(el("i","d")); isl.append(el("span","", nm(question.from) + " · " + tr("decide")));
+    isl.onclick = () => { islandOpen = true; renderIsland(); };
+    return;
+  }
+  isl.onclick = null; isl.classList.add("open");
+  const h = el("div","head"); h.append(el("i","d")); h.append(el("span","", nm(question.from) + " · " + tr("Wait"))); isl.append(h);
+  isl.append(el("div","q", question.q[lang]));
+  question.opts.forEach((o,i)=>{ const b = el("button","opt"+(selected===i?" sel":"")); b.append(el("span","", "ABC"[i]+"  "+o[lang])); if(i===0) b.append(el("span","rec", tr("recommended"))); b.onclick = () => { if(answered==null){ selected = i; renderIsland(); renderRight(); } }; isl.append(b); });
+  const row = el("div","row"); row.append(el("span","", answered!=null ? "✓ " + tr("answered") + " " + "ABC"[answered] : tr("choose")));
+  const ok = el("button","ok", tr("confirmBtn")); ok.disabled = selected==null || answered!=null; ok.onclick = (ev) => { ev.stopPropagation(); confirmAnswer(); };
+  row.append(ok); isl.append(row);
+}
+function setState(id, st){ members.find(m=>m.id===id).state = st; }
+function push(id, entry){ (logs[id] ||= []).push(entry); if(id===current) renderChat(); }
+function confirmAnswer(){
+  if(selected==null) return;
+  answered = selected; setState("B","Working"); setState("c3","Working");
+  const txt = question.opts[answered];
+  push("B", {who:"owner", text: (lang==="en"?"Answer: ":"答复：") + txt[lang], state:"Delivered"});
+  renderAll();
+  setTimeout(()=>{ islandOpen = false; renderIsland(); }, 1600);
+  setTimeout(()=>{ push("c3",{who:"B", text: lang==="en" ? "Policy set: "+txt.en+". Go ahead." : "策略定了："+txt["zh-CN"]+"。开工。"}); }, 1200);
+}
+function withdraw(e){
+  const arr = logs[current]; const i = arr.indexOf(e); if(i<0 || e.state!=="Queued") return;
+  clearTimeout(e.timer); arr.splice(i,1); $("inp").value = e.text;
+  renderChat(); $("log").append(el("div","state", tr("withdrawn")));
+}
+$("comp").onsubmit = ev => {
+  ev.preventDefault(); const v = $("inp").value.trim(); if(!v) return; $("inp").value = "";
+  const m = members.find(x=>x.id===current);
+  const e = {who:"owner", text:v, state:"Sending"}; push(current, e);
+  const busy = m.state==="Working";
+  e.timer = setTimeout(()=>{ e.state = busy ? "Queued" : "InQ"; if(m.id===current) renderChat();
+    e.timer = setTimeout(()=>{ if((logs[m.id]||[]).indexOf(e)<0) return; e.state = "Delivered"; if(m.id===current) renderChat();
+      setTimeout(()=>{ push(m.id, {who:m.id, text: lang==="en" ? "Got it. Working on it." : "收到，开始做。"}); }, 900);
+    }, busy ? 3500 : 1200);
+  }, 600);
+};
+$("quota").onclick = () => {
+  const p = $("pop"); p.hidden = !p.hidden; if(!p.hidden) renderPop();
+};
+function renderPop(){
+  const p = $("pop"); if(p.hidden) return; p.textContent = "";
+  const g = el("div","grid");
+  const a = el("div",""); a.append(el("h5","", tr("quotaTitle")));
+  a.append(el("div","big", Math.round(quota5*100)+"%")); a.append(el("small","", tr("q5")+" · "+tr("resets")+" "+tr("h2")));
+  a.append(el("div","big", Math.round(quotaW*100)+"%")); a.append(el("small","", tr("qw")+" · "+tr("resets")+" "+tr("d3")));
+  const b = el("div",""); b.append(el("h5","", tr("tokensToday")));
+  b.append(el("div","big", (tokens/1e6).toFixed(2)+"M")); b.append(el("small","", tr("tokenRate")+" "+Math.round(rate/100)/10+"k "+tr("perMin")));
+  b.append(el("h5","", tr("ctx"))); b.append(el("div","big", Math.round(ctx*100)+"%")); b.append(el("small","", nm(current)));
+  g.append(a); g.append(b); p.append(g);
+}
+function renderQuota(){
+  $("q5").style.width = (quota5*100)+"%"; $("qw").style.width = (quotaW*100)+"%";
+  $("q5").classList.toggle("warn", quota5>=0.8);
+  $("q5v").textContent = Math.round(quota5*100)+"%"; $("qwv").textContent = Math.round(quotaW*100)+"%";
+}
+function renderAll(){ renderStatic(); renderRoster(); renderChat(); renderRight(); renderIsland(); renderQuota(); renderPop(); }
+
+// Scripted loop: dispatch, a block, a question, a receipt, a quota alert.
+const script = [
+ () => { push("c1",{who:"c1", text: lang==="en" ? "Token refresh is done. Running the tests." : "令牌刷新做完了，在跑测试。"}); },
+ () => { question = {from:"B", q:{en:"Which retry policy for sync-job?", "zh-CN":"sync-job 的重试策略选哪个？"},
+          opts:[{en:"Retry 3 times","zh-CN":"重试 3 次"},{en:"Fail fast","zh-CN":"直接失败"},{en:"Ask crew-3 to compare","zh-CN":"让舰员 3 比较一下"}]};
+         answered = null; selected = null; setState("B","Wait"); renderAll(); },
+ () => { setState("c2","Receipt"); push("A",{who:"c2", kind:"rcpt", text:"receipt · api-refactor · PASS"}); updates.push(()=>tr("receiptIn").replace("{n}", nm("c2"))); renderAll(); },
+ () => { updates.push(()=>tr("report")); renderRight(); },
+ () => { if(quota5>=0.8) updates.push(()=>tr("quotaAlert")); renderRight(); },
+];
+let si = 0;
+setInterval(()=>{
+  if(!playing) return;
+  tick++;
+  quota5 = Math.min(0.97, quota5 + 0.004); quotaW = Math.min(0.9, quotaW + 0.0012);
+  tokens += Math.round(rate/30); rate = Math.max(8000, Math.min(26000, rate + (Math.random()-.5)*2400));
+  ctx = Math.min(0.79, ctx + 0.002);
+  renderQuota(); renderPop();
+  if(tick % 5 === 0 && si < script.length){ script[si++](); }
+  if(tick % 5 === 0 && si >= script.length && answered!=null && tick % 60 === 0){ // reset loop
+    si = 0; quota5 = 0.58; question = null; answered = null; selected = null; updates = [];
+    members.forEach(m=>{ if(m.id==="c2") m.state="Working"; if(m.id==="c3") m.state="Blocked"; if(m.id==="B") m.state="Working"; });
+    seedLogs(); renderAll();
+  }
+}, 1000);
+$("play").onclick = () => { playing = !playing; renderStatic(); };
+$("lang").onclick = () => { lang = lang==="en" ? "zh-CN" : "en"; seedLogs(); renderAll(); };
+renderAll();
+</script>
+</body>
+</html>

@@ -1,0 +1,43 @@
+name: Feature request · 功能建议
+description: Suggest a change to Starfix. 建议一项改动。
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the roadmap in docs/roadmap.en.md first. Items listed there as not supported today are known.
+        请先看 docs/roadmap.md。路线图里写明「目前不支持」的项目，维护者已经知道。
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do · 你想做成什么
+      description: Describe the situation, not the solution. 描述场景，先不谈做法。
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How you do it today · 现在怎么做
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you suggest · 你的建议
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area · 涉及部分
+      options:
+        - Roster and members · 名册和成员
+        - Conversation and delivery · 对话和投递
+        - Matters and questions · 事项和待定问题
+        - Quota, usage and context · 额度、用量和上下文
+        - Handoff · 交接
+        - Coding agent integration · 编程助手接入
+        - Remote hosts · 远程主机
+        - Windows commander · Windows 指挥台
+        - Documentation · 文档
+        - Other · 其他
+    validations:
+      required: true

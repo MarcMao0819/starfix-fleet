@@ -1,6 +1,6 @@
 # Repository module map
 
-The macOS application lives in `apps/mac`. The Windows client lives in `apps/windows`. The bundled board, delivery, and session tools live in `scripts`. Use the isolated test commands in [README.md](README.md).
+The macOS application lives in `apps/mac`. The Windows client lives in `apps/windows`. The bundled board, delivery, and session tools live in `scripts`. Use the isolated test commands in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## 3. Board handoff steward
 
