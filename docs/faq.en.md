@@ -38,7 +38,7 @@ No. An attachment is passed to the member as a reference to a file on your Mac.
 
 ## Can I direct members on another computer?
 
-You can read a remote board. Sending also needs that host to turn on and authorize pairing. See [Common tasks · Remote hosts](usage.en.md#remote-hosts).
+You can read a remote board. Sending also needs that host to turn on and authorize pairing. That is how colleagues on the same local network work together with your fleet. See [Common tasks · Remote hosts](usage.en.md#remote-hosts).
 
 ## Is there a Windows version?
 

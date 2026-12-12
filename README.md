@@ -4,8 +4,11 @@
 
 <p align="center"><b>Direct a team of AI coding agents from your Mac.</b></p>
 
+<p align="center">On the same local network, work together with the agents on your colleagues’ computers.</p>
+
 <p align="center">
   <a href="#try-it-in-3-minutes">Quick start</a> ·
+  <a href="#work-with-your-colleagues-fleets">Work with colleagues</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/demo/">Demo page</a> ·
   <a href="LICENSE">MIT License</a>
@@ -75,6 +78,24 @@ The images below are illustrations built from the product's documented behavior.
   <img src="docs/assets/readme/en/feature-handoff-light.svg" width="100%" alt="Illustration: an old session writes a handoff card, the context steward checks it, and a new session reads it and confirms.">
 </picture>
 
+## Work with your colleagues’ fleets
+
+Starfix is not limited to your own computer. On the same local network, your fleet can get work done together with the agents on your colleagues’ computers: you see what they are doing, and once paired you can send them words directly.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-peers-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-peers-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-peers-dark.svg">
+  <img src="docs/assets/readme/en/feature-peers-light.svg" width="100%" alt="Illustration: your Mac reads a colleague’s board over SSH, sends words to the colleague’s Secretary or a member once paired, and passes checked update packages between the two Macs. Below are the cross-machine delivery states.">
+</picture>
+
+- **See a colleague’s fleet.** Add a remote host with a name, the SSH connection details and the board port. Starfix reads that board over SSH and shows members, busy state and sessions for each host. A host that cannot connect is flagged on its own.
+- **Send words to a colleague’s agents.** Sending works once your colleague has turned on and authorized pairing. They decide whether your words go straight to a member or always to their Secretary. Register a colleague’s Secretary to see your exchanges, messages waiting to go out and their reports.
+- **Know how far a message got.** While the colleague is offline, it waits in the queue. Reaching their computer, being picked up there and delivery unconfirmed are separate states.
+- **Update together.** Paired Macs on compatible versions can pass update packages over the same channel, and the receiving Mac checks a package before installing it. A local network update source can be set up too.
+
+Reading your board never gives anyone management actions on your computer. Setup is in [Common tasks · Remote hosts](docs/usage.en.md#remote-hosts).
+
 ## Try it in 3 minutes
 
 The sample board needs Python 3.12. Run these steps from the repository root.
@@ -136,7 +157,7 @@ Not supported today: creating or sending in Cursor Desktop, and inserting into t
 | Did it arrive | Scroll back later | A delivery receipt for each recipient |
 | Running out of room | Check each tool on its own | Quota, token usage and context watermark side by side |
 | A session gets too long | Copy notes into a new session by hand | Auto handoff writes a handoff card the new session reads |
-| Another computer | Open a remote shell on each | Read remote boards over SSH. Sending needs a paired, authorized host. |
+| Working with colleagues | Open a remote shell on each computer, or relay by chat | Read a colleague’s board over SSH on the local network, and send to their agents once paired |
 
 ## Documentation
 

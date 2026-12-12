@@ -32,6 +32,8 @@ A delivery receipt can show Sending, Queued, In the recipient’s queue, Deliver
 
 Delivered to the session means the words arrived. It does not mean the task is done. Whether a task is done is decided by its receipt and acceptance.
 
+When you send to a colleague’s agents on another computer, the receipt also tells apart reaching their computer and being picked up there.
+
 A delivery receipt and a task receipt are different things.
 
 ## Quota, tokens and context

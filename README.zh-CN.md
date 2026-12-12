@@ -4,8 +4,11 @@
 
 <p align="center"><b>一个人，在 Mac 上指挥一队 AI 编程助手</b></p>
 
+<p align="center">同一局域网里，还能和同事电脑上的助手一起协作。</p>
+
 <p align="center">
   <a href="#3-分钟跑起来">快速开始</a> ·
+  <a href="#和同事的舰队一起干">和同事协作</a> ·
   <a href="docs/README.md">文档</a> ·
   <a href="docs/demo/">演示页</a> ·
   <a href="LICENSE">MIT 许可证</a>
@@ -75,6 +78,24 @@
   <img src="docs/assets/readme/zh-CN/feature-handoff-light.svg" width="100%" alt="示意图：旧会话写交接卡，上下文管家核对，新会话读卡并确认接班。">
 </picture>
 
+## 和同事的舰队一起干
+
+Starfix 不只管你这一台电脑。同一局域网里，你的舰队能和同事电脑上的助手一起把活干完：看得到对方在做什么，配对后能把话直接派过去。
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/feature-peers-mobile-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/assets/readme/zh-CN/feature-peers-mobile-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/feature-peers-dark.svg">
+  <img src="docs/assets/readme/zh-CN/feature-peers-light.svg" width="100%" alt="示意图：你的 Mac 经 SSH 读同事的看板，配对后把话发给同事的书记或成员，两台 Mac 之间传递核验过的更新包；下方是跨机投递的几种状态。">
+</picture>
+
+- **看同事的舰队。** 添加远程主机，填称呼、SSH 连接信息和看板端口。Starfix 经 SSH 读取对方的看板，按主机分开显示成员、忙闲和会话。哪台连不上，单独提示。
+- **给同事的助手发话。** 对方开启并授权配对后才能发话。由对方决定你的话直达成员，还是统一交给他的书记。登记同事的书记后，往来、待发消息和回报都查得到。
+- **知道话走到了哪一步。** 对方离线时话先排队。到了对方电脑、被对方接走、送达未确认，各有各的状态。
+- **一起升级。** 已配对且版本兼容的 Mac 之间，可以经同一条通道传更新包，收到的一方先核验再装。也可以另设局域网更新源。
+
+别人读你的看板，拿不到你这台电脑的管理权。设置方法见[常用操作 · 远程主机](docs/usage.md#远程主机)。
+
 ## 3 分钟跑起来
 
 样例看板需要 Python 3.12。以下步骤都在仓根执行。
@@ -136,7 +157,7 @@ bash apps/mac/scripts/build-app.sh
 | 送到没有 | 过后往回翻 | 每位收件人一条投递回执 |
 | 空间快用完 | 每个工具分别去查 | 额度、词元用量、上下文水位并排看 |
 | 会话太长 | 手抄笔记进新会话 | 自动交接写好交接卡，新会话读卡接班 |
-| 另一台电脑 | 每台开远程终端 | 经 SSH 看远端看板；发话要先配对授权 |
+| 和同事协作 | 每台开远程终端，或在群里转述 | 局域网里经 SSH 看同事的看板，配对后直接给同事的助手发话 |
 
 ## 文档
 
