@@ -44,12 +44,11 @@ end run
 """
 _FLEET_MEMBER = None
 _WORKTREE_QUESTION = 'Where should the new conversation run?'
-# The choice line itself, optionally followed by the product's own description. Extra words are not it.
-_WORKTREE_CHOICE = re.compile(
-    r'^\s*›\s*1\.\s+Use current Git worktree'
-    r'(?:\s+Keep using the current working directory)?\s*$')
+# Match the entire live menu. Codex wraps the two fixed descriptions at word boundaries.
 _WORKTREE_MENU = re.compile(
-    r'^\s*(?:2\.\s+Create new Git worktree\b.*|enter select\s*·\s*esc back)\s*$', re.I)
+    r'› 1\. Use current Git worktree(?: Keep using the current working directory)? '
+    r'2\. Create new Git worktree(?: Create a separate checkout of this repository in another directory)? '
+    r'enter select · esc back')
 ENTER_SCRIPT = """on run argv
 tell application "iTerm2"
 repeat with w in windows
@@ -173,7 +172,11 @@ def fresh_context_screen(vendor, screen):
         return False
     if composer_state(vendor, screen)[0] != 'IDLE':
         return False
-    lines = plain(screen).splitlines()
+    text = plain(screen)
+    if re.search(CODEX_SESSION_LINE, text, re.M):
+        # An explicit session (even in a clipped or ambiguous card) needs its own proof.
+        return False
+    lines = text.splitlines()
     prompt = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r'^›(?: |$)', lines[i])), None)
     if prompt is None:
         return False
@@ -238,17 +241,8 @@ def worktree_prompt(vendor, screen):
                         if lines[i].strip() == _WORKTREE_QUESTION), None)
     if question_at is None or len(lines) - question_at > 16:
         return False
-    choices = 0
-    for line in lines[question_at + 1:]:
-        if not line.strip():
-            continue
-        if _WORKTREE_CHOICE.match(line):
-            choices += 1
-            continue
-        if _WORKTREE_MENU.match(line):
-            continue
-        return False
-    return choices == 1
+    menu = ' '.join(' '.join(lines[question_at + 1:]).split())
+    return bool(_WORKTREE_MENU.fullmatch(menu))
 
 
 def press_enter(key, row):

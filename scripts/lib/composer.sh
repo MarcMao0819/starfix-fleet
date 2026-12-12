@@ -5,7 +5,7 @@ export PYTHONIOENCODING=utf-8
 
 cli_rules() {
   cat <<'RULES'
-opencode	• OpenCode [0-9]+\.|^[[:space:]]*(┃[[:space:]]+)?(Build|Plan)( auto)? · |┃[[:space:]]*(Build ·|Build auto ·|Build anything|ctrl\+p commands|Ask anything)?[[:space:]]*│?[[:space:]]*$|ctrl\+p commands
+opencode	esc interrupt · (Build|Plan) · |• OpenCode [0-9]+\.|^[[:space:]]*(┃[[:space:]]+)?(Build|Plan)( auto)? · |┃[[:space:]]*(Build ·|Build auto ·|Build anything|ctrl\+p commands|Ask anything)?[[:space:]]*│?[[:space:]]*$|ctrl\+p commands
 deepseek	DeepSeek V4|│[[:space:]]*❯	(❯[[:space:]]*Build[[:space:]]+anything[[:space:]]*│?[[:space:]]*$)|(❯[[:space:]]*│?[[:space:]]*$)
 codex	❯[[:space:]]*|›|»	(^|[[:space:]])(Ask Codex to do anything|Implement \{feature\}|Find and fix a bug in @filename|Write tests for @filename|Run /review on my current changes|Summarize recent commits|Explain this codebase|Use /skills to list available skills)([[:space:]]|$)|Find and fix a bug in @filename|Write tests for @filename|Run /review on my current changes|Summarize recent commits|Explain this codebase|Use /skills to list available skills|(❯|›|»)[[:space:]]*│?[[:space:]]*$
 cursor	下一句（同一会话	下一句（同一会话，带上下文；/quit 退出）>[[:space:]]*$
@@ -685,6 +685,8 @@ handoff_after_enter() {
     after="$(read_tail)" || return 0
     if [ "$MSG" = /status ] && [[ "$after" == *">_ Session status"* ]] && declare -F handoff_status_panel >/dev/null; then
       handoff_status_panel "$1" "$after"
+    elif [ "$MSG" = /status ] && [[ "$after" == *"Session:"* ]] && declare -F handoff_inline_status >/dev/null; then
+      handoff_inline_status "$1"
     fi
     if printf '%s\0%s' "${HANDOFF_BEFORE:-}" "$after" | python3 -B         "$COMPOSER_DIR/../steward/handoff_terminal.py" boundary "$FLEET_TARGET_VENDOR" "$MSG" "$FLEET_HANDOFF_OLD"; then
       draft_store clear "$1"

@@ -319,7 +319,7 @@ class CodexQueue(unittest.TestCase):
         service.settle_confirmations(["old", "second", "third"])
         old = recall.load(self.root, "old")
         self.assertEqual((old["status"], old["stage"]), ("queued", "queued"), old)
-        pending = [dict(id="old", text="old", status="queued")]
+        pending = [dict(id="old", text="old", status="queued", at=str(old["at"]))]
         page = service.page("member=pilot")
         self.assertEqual(page["pending"], pending, recall.load(self.root, "old"))
         self.assertEqual(recall.confirm("old", home=self.root, now=old["at"] + WATCH_SECONDS * SECOND), "unconfirmed")

@@ -505,9 +505,25 @@ def line(member, environ=None, timeout=None):
     return _bounded(lambda limit: _line_now(member, environ, limit), timeout, UNREAD_LINE)
 
 
+def _fleet_with_profiles(environ, limit):
+    from api_seats import lines
+    env = fleet_environment(environ)
+    home = Path(env.get("HOME") or Path.home())
+    fleet = Path(env["FLEET_HOME"]) if env.get("FLEET_HOME") else None
+    previous = _fleet_now(env, limit)
+    try:
+        extra = lines(home, fleet)
+    except (OSError, ValueError, TypeError):
+        return previous
+    if not extra:
+        return previous
+    prefix = previous.removesuffix("。") + "，" if previous != FLEET_UNREAD_LINE else "舰队额度："
+    return prefix + "，".join(extra) + "。"
+
+
 def fleet_line(environ=None, timeout=None):
-    """One line for every configured subscription. Never raises and never takes longer than the timeout."""
-    return _bounded(lambda limit: _fleet_now(environ, limit), timeout, FLEET_UNREAD_LINE)
+    """Read both quota sources within one deadline."""
+    return _bounded(lambda limit: _fleet_with_profiles(environ, limit), timeout, FLEET_UNREAD_LINE)
 
 
 def main(argv=None):

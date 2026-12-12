@@ -63,7 +63,10 @@ TOOL_ACTIONS = {
 }
 
 
-def database_path():
+def database_path(profile=None):
+    if profile is not None:
+        from lib.opencode_profiles import database
+        return database(profile)
     return sources.opencode_database()
 
 

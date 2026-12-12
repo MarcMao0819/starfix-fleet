@@ -341,13 +341,24 @@ window.MemberOpsView = {
       choices(vendor,options.vendors.map(v=>[v.id,M.vendorName(v.id)]));
       if (draft?.vendor && options.vendors.some(v=>v.id===draft.vendor)) vendor.value=draft.vendor;
       const model=formField(vendorRow,'model',t('模型','Model'),'select',registry,false);
+      const profile=formField(termSec,'profile',t('OpenCode 档','OpenCode profile'),'select',registry,false);
+      function updateProfiles(selected) {
+        const list=currentVendor()?.profiles || [];
+        registry.get('profile').wrap.hidden=!list.length;
+        profile.disabled=!list.length;
+        choices(profile,[['',t('原有 OpenCode','Existing OpenCode')],...list.map(p=>[p.id,p.id])]);
+        profile.value=list.some(p=>p.id===selected) ? selected : '';
+      }
       const effortRow=node(termSec,'div');effortRow.className='member-row-split';
       const effort=formField(effortRow,'effort',t('推理档','Reasoning effort'),'select',registry,false);
       const seat=formField(effortRow,'seat',t('座位','Seat'),'select',registry,true);
       const seatWrap=registry.get('seat').wrap;
       const defaults=['',t('默认','Default')];
       const currentVendor=()=>options.vendors.find(v=>v.id===vendor.value);
-      const models=()=>currentVendor()?.models || [];
+      const models=()=>{
+        const chosen=currentVendor()?.profiles?.find(p=>p.id===profile.value);
+        return chosen ? [{id:chosen.model,efforts:[]}] : currentVendor()?.models || [];
+      };
       function updateSeat(selectedSeat,instant=false) {
         const adapter=currentVendor();
         const list=M.vendorSeats(adapter);
@@ -372,7 +383,7 @@ window.MemberOpsView = {
         clearFieldError('effort');
       }
       function updateModels(selectedModel,selectedEffort,selectedSeat,instant=false) {
-        const shortModel=currentVendor()?.default_model?.replace(/^[^/]+\//,'');
+        const shortModel=(currentVendor()?.profiles?.find(p=>p.id===profile.value)?.model || currentVendor()?.default_model)?.replace(/^[^/]+\//,'');
         const defaultModel=shortModel ? ['',t(`默认（${shortModel}）`,`Default (${shortModel})`)] : defaults;
         choices(model,[defaultModel,...models().filter(m=>m.id!=='default').map(m=>[m.id,m.id])]);
         model.disabled=model.options.length===1;
@@ -387,11 +398,13 @@ window.MemberOpsView = {
           if (detail) setFieldError('name',M.message(detail,F.state.lang,'name'));
           else clearFieldError('name');
         }
-        updateModels();
+        updateProfiles();updateModels();
       };
+      profile.onchange=()=>{clearFieldError('profile');updateModels();};
       model.onchange=()=>{clearFieldError('model');setTopError('');updateEffort();};
       effort.onchange=()=>{clearFieldError('effort');setTopError('');};
       seat.onchange=()=>{clearFieldError('seat');setTopError('');};
+      updateProfiles(draft?.profile);
       updateModels(draft?.model,draft?.effort,draft?.seat,true);
 
       const workSec=sectionCard(body,'work',t('工作','Work'));
@@ -444,7 +457,7 @@ window.MemberOpsView = {
         event.preventDefault();
         if (!active() || !body.isConnected || operation.current?.busy) return;
         clearAllErrors();
-        const values={name:name.value,role:role.value,captain:parent.value,vendor:vendor.value,model:model.value,effort:effort.value,seat:seat.disabled?'':seat.value,brief:brief.value,cwd};
+        const values={name:name.value,role:role.value,captain:parent.value,vendor:vendor.value,profile:profile.value,model:model.value,effort:effort.value,seat:seat.disabled?'':seat.value,brief:brief.value,cwd};
         const checked=M.validateCreate(options,values);
         if (checked.errors.length) {
           let firstTarget=null;

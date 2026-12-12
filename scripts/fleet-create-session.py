@@ -238,7 +238,7 @@ def run(args):
             raise fleet.ImportErrorDetail("工作文件夹找不到，请重新选择。")
         values = {"key": key, "name": args.name, "role": args.role, "brief": args.brief,
                   "cmd": args.command, "cwd": args.cwd, "captain": args.captain, "env-file": args.env_file,
-                  "seat": args.seat, "model": args.model, "effort": args.effort,
+                  "profile": getattr(args, "profile", None), "seat": args.seat, "model": args.model, "effort": args.effort,
                   "display-vendor": args.display_vendor, "import-token": token}
         defaults = ["--default-folder"] if args.default_folder else []
         if args.minimax_key_file:
@@ -299,7 +299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("step", choices=("register", "launch", "ready", "welcome", "finish", "undo"))
     for field in ("name", "role", "brief", "command", "cwd", "captain", "env-file",
-                  "vendor", "seat", "model", "effort", "display-vendor"):
+                  "vendor", "profile", "seat", "model", "effort", "display-vendor"):
         parser.add_argument("--" + field)
     parser.add_argument("--key", required=True)
     parser.add_argument("--token", required=True)

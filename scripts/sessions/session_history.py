@@ -54,6 +54,7 @@ class Timeline:
         self.entries = entries
         self.key = key
         self.pins = pins
+        self.profile = row.get("profile")
         self.segments = []
         start = ""
         history = row.get("session_history")
@@ -89,7 +90,10 @@ class Timeline:
                 return None
             path = codex_desktop.rollout(seg.sid)
             return ("codex", path) if path else ("codex-desktop", None)
-        return self.pins(dict(vendor=seg.vendor, agent_session=seg.sid), unique=True)
+        binding = dict(vendor=seg.vendor, agent_session=seg.sid)
+        if self.profile and seg.vendor == "opencode":
+            binding["profile"] = self.profile
+        return self.pins(binding, unique=True)
 
     def legacy(self, raw):
         # Only a unique registered stream can give an old, unscoped position an owner.

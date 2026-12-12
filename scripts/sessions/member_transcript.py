@@ -8,6 +8,7 @@ import os
 import re
 import select
 import signal
+import sqlite3
 import subprocess
 import sys
 import time
@@ -40,7 +41,7 @@ catalog = fleet_import.catalog
 PROBE_SECONDS = 5
 
 
-def catalog_files(vendor, session, *, record_path=None):
+def catalog_files(vendor, session, *, record_path=None, profile=None):
     if vendor == "cursor-agent":
         pattern = "*/agent-transcripts/" + session + "/" + session + ".jsonl"
         return catalog.sources.cursor_root().glob(pattern)
@@ -49,7 +50,7 @@ def catalog_files(vendor, session, *, record_path=None):
         return [path] if path.is_file() else []
     if vendor == "opencode":
         from sessions import opencode_reader
-        path = opencode_reader.database_path()
+        path = opencode_reader.database_path(profile)
         return [path] if path.is_file() and opencode_reader.has_session(path, session) else []
     if vendor == "kimi":
         from sessions import kimi_reader
@@ -103,7 +104,7 @@ def opencode_cwd_record(row):
     if not isinstance(cwd, str) or not cwd:
         return None
     from sessions import opencode_reader
-    path = opencode_reader.database_path()
+    path = opencode_reader.database_path(row.get("profile"))
     if not path.is_file():
         return None
     sid = opencode_reader.active_session_in(path, cwd)
@@ -137,8 +138,10 @@ def pinned_record(row, diagnosis=None, *, unique=False, exclude_agy=None, record
         return ("codex", path) if path else None
     candidates = {}
     for provider in ((vendor,) if vendor else VENDORS):
-        files = (catalog_files(provider, session, record_path=record_path) if record_path else
-                 catalog_files(provider, session))
+        options = {"record_path": record_path} if record_path else {}
+        if provider == "opencode" and row.get("profile"):
+            options["profile"] = row["profile"]
+        files = catalog_files(provider, session, **options)
         for path in files:
             try:
                 resolved = path.resolve(strict=True)
@@ -1004,7 +1007,7 @@ def active_record(row, key, processes=None, tmux=None, *, vendors=None, local_ta
                             competing = True
                             break
             if sid:
-                path = opencode_reader.database_path()
+                path = opencode_reader.database_path(row.get("profile"))
                 if path.is_file():
                     resolved_db = path.resolve()
                     if work_dir and not competing:
@@ -1015,7 +1018,11 @@ def active_record(row, key, processes=None, tmux=None, *, vendors=None, local_ta
                 continue
             opened_dbs = {Path(f).resolve() for f in open_files
                           if isinstance(f, (str, Path)) and Path(f).name == "opencode.db" and Path(f).is_file()}
-            path = next(iter(opened_dbs)) if len(opened_dbs) == 1 else opencode_reader.database_path()
+            path = opencode_reader.database_path(row.get("profile"))
+            if row.get("profile") and opened_dbs and opened_dbs != {path.resolve()}:
+                continue
+            if len(opened_dbs) == 1:
+                path = next(iter(opened_dbs))
             if not work_dir or not path.is_file() or competing:
                 continue
             resolved_db = path.resolve()
@@ -1351,7 +1358,7 @@ class MemberTranscript:
         diagnosis = {} if diagnosis is None else diagnosis
         # Store only local file identities, never messages or record bodies.
         excluded = tuple(sorted(exclude_agy)) if exclude_agy else ()
-        binding = tuple(row.get(field) for field in ("backend", "iterm", "session", "agent_session", "vendor", "cwd", "cmd")) + (excluded,)
+        binding = tuple(row.get(field) for field in ("backend", "iterm", "session", "agent_session", "vendor", "profile", "cwd", "cmd")) + (excluded,)
         now = time.monotonic()
         probe_ttl = PROBE_SECONDS if ttl is None else ttl
         with self.lock:
@@ -1574,6 +1581,12 @@ class MemberTranscript:
                 except Exception:
                     pass
         elif vendor == "opencode" and session:
+            if row.get("profile") == "google-ultra":
+                from usage.api_seats import monthly_stop
+                try:
+                    monthly_stop(Path.home(), Path(self.paths["root"]) / "api-ledger", record=True)
+                except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+                    pass
             self.settle_opencode_taken(key, row, path, session)
         elif vendor in ("cursor-agent", "gemini", "kimi", "zcode", "dsh"):
             self.settle_other_taken(key, row, path, vendor, session, statuses)

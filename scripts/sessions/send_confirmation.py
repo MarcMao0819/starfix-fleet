@@ -48,51 +48,112 @@ def pending(row):
                  or row.get("status") == "submitting"))
 
 
-def _claude_absorbed(item, prompt, row, removes):
-    """Pair a delivery-reason remove with the human card Claude appends for it."""
+def _claude_queue_event(item, prompt, row):
+    """Identify a matching enqueue, delivery remove or human input card."""
     if item.get("isSidechain"):
-        return False
-    if item.get("type") == "queue-operation" and item.get("operation") == "remove":
+        return None
+    if item.get("type") == "queue-operation":
+        if not transcript.claude_delivery_matches(row["text"], item.get("content"), whole=True):
+            return None
+        operation = item.get("operation")
+        if operation == "enqueue":
+            return "enqueue", None, None
         command, delivery = item.get("commandUuid"), item.get("deliveryId")
-        content = item.get("content")
-        if (item.get("reason") in transcript.CLAUDE_DELIVERY_REASONS
-                and isinstance(command, str) and command and isinstance(delivery, str) and delivery
-                and isinstance(content, str) and transcript.squash(content) == transcript.squash(row["text"])):
-            removes[delivery] = command
-        return False
-    if not prompt or transcript.squash(prompt) != transcript.squash(row["text"]):
-        return False
-    card = item["attachment"]
-    delivery = card.get("delivery_id")
-    if not isinstance(delivery, str) or delivery not in removes or removes[delivery] != card.get("source_uuid"):
-        return False
-    del removes[delivery]
-    # The card carries the original input time, often just before enqueue.
-    # It can still distinguish a copy submitted before this receipt's bookmark.
-    return transcript.iso_ns(card.get("timestamp") or item.get("timestamp")) >= row["at"]
+        if operation != "remove" or item.get("reason") not in transcript.CLAUDE_DELIVERY_REASONS:
+            return None
+    elif transcript.claude_delivery_matches(row["text"], prompt, whole=True):
+        operation = "card"
+        card = item["attachment"]
+        delivery, command = card.get("delivery_id"), card.get("source_uuid")
+        # The card carries the original input time, often just before enqueue.
+        if transcript.iso_ns(card.get("timestamp") or item.get("timestamp")) < row["at"]:
+            return None
+    else:
+        return None
+    if not isinstance(delivery, str) or not delivery or not isinstance(command, str) or not command:
+        return None
+    return operation, delivery, command
 
 
-def observe(home, row, claimed, *, complete=False, verified=None, track_claude_queue=False, replay=False):
+def _claude_card(start, prompt):
+    body = hashlib.sha256(transcript.squash(transcript.visible(prompt)).encode()).hexdigest()
+    return [start, body]
+
+
+def _claude_absorbed(event, prompt, start, removes, cards):
+    """Return the matching card once both halves have arrived across polls."""
+    if event is None or event[0] == "enqueue":
+        return None
+    operation, delivery, command = event
+    if operation == "remove":
+        card = cards.get(delivery)
+        if card and card[0] == command:
+            del cards[delivery]
+            return card[1:]
+        removes[delivery] = command
+        return None
+    if removes.get(delivery) == command:
+        del removes[delivery]
+        return _claude_card(start, prompt)
+    if delivery not in cards or cards[delivery][0] != command:
+        cards[delivery] = [command, *_claude_card(start, prompt)]
+    return None
+
+
+def _claude_replay_cards(event, prompt, start, removes, cards):
+    """Yield every matched card so a historical repair can reject ambiguous proof."""
+    operation, delivery, command = event
+    key = delivery, command
+    if operation == "remove":
+        removes.add(key)
+        return cards.pop(key, ()) if cards is not None else ()
+    if key in removes:
+        return (_claude_card(start, prompt),)
+    if cards is not None:
+        cards.setdefault(key, []).append(_claude_card(start, prompt))
+    return ()
+
+
+def _physical_claims(claimed):
+    return {tuple(take[:3]) for take in claimed if isinstance(take, (list, tuple)) and len(take) >= 3
+            and all(type(value) is int for value in take[:3])}
+
+
+def receipt_claims(home, target=None):
+    import fleet_recall as ledger
+
+    return [row["confirmTake"] for row in ledger._iter_rows(home, target, {"delivered"}) if row.get("confirmTake")]
+
+
+def observe(home, row, claimed, *, complete=False, verified=None, track_claude_queue=False,
+            replay=False, ordered_replay=False, marker_only=False):
     """Return new byte position, a CLI queue match, and any newly submitted occurrence."""
     mark = row["position"]
     unread = cursor = mark["next"]
     turn = mark.get("turn")
     aligned = mark["aligned"]
-    claude_queue = row["cli"] == "claude" and (track_claude_queue or replay)
-    removes = {} if replay else dict(mark.get("claudeRemoves", {}))
+    claude = row["cli"] == "claude"
+    claude_queue = claude and (track_claude_queue or replay)
+    claimed_cards = _physical_claims(claimed) if claude else set()
+    revisit = claude_queue and (replay or (
+        (row.get("queue") == "cli" or row.get("queueTimedOut")) and "claudeCards" not in mark
+        and confirmation_files.private_path(home, mark["path"]) is not None))
+    removes = {} if revisit else dict(mark.get("claudeRemoves", {}))
+    cards = {} if revisit else dict(mark.get("claudeCards", {}))
+    enqueued = False
+    replay_removes = set()
+    replay_cards = None if ordered_replay else {}
     queued = False
     match = None
     with confirmation_files.open_record(home, mark, verified=verified) as handle:
         stat = os.fstat(handle.fileno())
         if (stat.st_dev, stat.st_ino) != (mark["dev"], mark["ino"]) or stat.st_size < cursor:
             return None, False, None
-        # Older queued receipts could have already skipped the card. Revisit
-        # from their own submit bookmark once. An external test record may only
-        # be read forward from the current cursor.
-        if claude_queue and (replay or (row.get("queue") == "cli" and "claudeRemoves" not in mark
-                                      and confirmation_files.private_path(home, mark["path"]) is not None)):
+        # Older receipts may have already skipped a card. Revisit from their
+        # submit bookmark once. External test records are read forward only.
+        if revisit:
             cursor = mark["offset"]
-            if cursor < unread:
+            if cursor < unread or replay:
                 handle.seek(max(0, cursor - 1))
                 aligned = cursor == 0 or handle.read(1) == b"\n"
         handle.seek(cursor)
@@ -113,43 +174,65 @@ def observe(home, row, claimed, *, complete=False, verified=None, track_claude_q
                 continue
             if not isinstance(item, dict):
                 continue
-            if row["cli"] == "claude":
-                prompt = transcript.visible(transcript.content(transcript.claude_queued_content(item)))
-                if claude_queue and _claude_absorbed(item, prompt, row, removes):
-                    body = hashlib.sha256(transcript.squash(prompt).encode()).hexdigest()
-                    occurrence = [mark["dev"], mark["ino"], start, body]
-                    if occurrence not in claimed:
+            if claude:
+                prompt = transcript.claude_delivery_text(transcript.claude_queued_content(item))
+                event = _claude_queue_event(item, prompt, row) if claude_queue else None
+                if replay:
+                    if event and event[0] == "enqueue":
+                        enqueued = True
+                    elif event and enqueued:
+                        for card in _claude_replay_cards(event, prompt, start, replay_removes, replay_cards):
+                            if match is not None:
+                                return None, False, None
+                            match = [mark["dev"], mark["ino"], *card]
+                    continue
+                if claude_queue and (card := _claude_absorbed(event, prompt, start, removes, cards)):
+                    occurrence = [mark["dev"], mark["ino"], *card]
+                    if tuple(occurrence[:3]) not in claimed_cards:
                         match = occurrence
                         break
-                if replay or start < unread:
+                if start < unread:
                     continue
-                queued |= transcript._utterance_has(row["text"], prompt)
+                matches = transcript._utterance_has if marker_only else transcript.claude_delivery_matches
+                queued |= matches(row["text"], prompt)
                 text = transcript._submitted_text(item)
+                same = matches(row["text"], text)
             else:
                 payload = item.get("payload")
                 if isinstance(payload, dict) and payload.get("type") in ("task_started", "turn_started"):
                     turn = payload.get("turn_id") or start
                 text = transcript.codex_user_input(item)
-            if transcript._utterance_has(row["text"], text):
-                body = hashlib.sha256(transcript.squash(text).encode()).hexdigest()
+                same = transcript._utterance_has(row["text"], text)
+            if same:
+                fingerprint = transcript.visible(text) if claude else text
+                body = hashlib.sha256(transcript.squash(fingerprint).encode()).hexdigest()
                 occurrence = [mark["dev"], mark["ino"], turn if turn is not None else start, body]
-                if occurrence not in claimed:
+                if (tuple(occurrence[:3]) not in claimed_cards if claude else occurrence not in claimed):
                     match = occurrence
                     break
         if complete and match is None and (cursor != stat.st_size or not mark["aligned"]):
             return None, False, None
+    if replay and match is not None and tuple(match[:3]) in claimed_cards:
+        match = None
     updated = dict(mark, next=max(unread, cursor), aligned=aligned, turn=turn)
-    if claude_queue and (row.get("queue") == "cli" or removes or "claudeRemoves" in mark):
-        updated["claudeRemoves"] = removes
+    if claude_queue and (revisit or queued or removes or cards or "claudeCards" in mark or "claudeRemoves" in mark):
+        updated.update(claudeRemoves=removes, claudeCards=cards)
     return updated, queued, match
 
 
 def record_take(home, row, position, taken, table=None):
     import fleet_recall as ledger
 
-    position.pop("claudeRemoves", None)
-    row.update(position=position, confirmTake=taken)
-    return ledger._note_status(home, row, "delivered", [table])
+    claude = row.get("cli") == "claude"
+    # A different terminal receipt can refer to the same transcript after a rebind.
+    lock = ledger.sender_lock(home, f"claude-take:{taken[0]}:{taken[1]}", wait=0) if claude else contextlib.nullcontext()
+    with lock:
+        if claude and tuple(taken[:3]) in _physical_claims(receipt_claims(home)):
+            return False
+        position.pop("claudeRemoves", None)
+        position.pop("claudeCards", None)
+        row.update(position=position, confirmTake=taken)
+        return ledger._note_status(home, row, "delivered", [table])
 
 
 def prepare_submission(home, backend, target, cli, text, source, ident, context):
@@ -293,8 +376,8 @@ def confirm(ident, *, home=None, now=None, table=None, processes=None, tmux=None
                        or (active.get("path") and any(active.get(k) != mark[k] for k in ("path", "dev", "ino"))))
             position, saw_queue, taken = mark, False, None
             if not changed and active.get("path"):
-                claimed = [r["confirmTake"] for r in ledger._iter_rows(home, row["target"], {"delivered"})
-                           if r.get("confirmTake")]
+                target = None if row["cli"] == "claude" else row["target"]
+                claimed = receipt_claims(home, target)
                 with contextlib.suppress(OSError):
                     position, saw_queue, taken = observe(home, row, claimed, verified=active, track_claude_queue=True)
                 changed = position is None

@@ -373,6 +373,90 @@ test('不再跟踪显示灰字，不显示排队中', () => {
   assert.equal(articles.at(-1).dataset.messageId, 'new-1');
 });
 
+test('带纳秒时间的普通排队占位首屏插在两条记录之间，后到回复在下面，结算只移走占位', () => {
+  const { el } = fixture();
+  const articleRows = () => el.all(node => node.tag === 'article');
+  const ids = () => articleRows().map(node => node.dataset.messageId);
+  const at = '1700000000123999999';
+  const turn = (id, time) => ({ ...message(id, id), time: new Date(time).toISOString() });
+  const pending = [{ id: 'waiting', text: '外舰回话', status: 'queued', at }];
+
+  renderTranscript(el, [turn('before', 1700000000123), turn('reply', 1700000000124)]);
+  syncPending(el, pending);
+  assert.deepEqual(ids(), ['before', 'waiting', 'reply']);
+  const [before, placeholder, reply] = articleRows();
+  assert.equal(placeholder.class('chat-queued').textContent, '排队中');
+
+  appendMessages(el, [turn('later', 1700000000125)]);
+  syncPending(el, pending);
+  assert.deepEqual(ids(), ['before', 'waiting', 'reply', 'later']);
+  const later = articleRows().at(-1);
+  assert.equal(articleRows()[1], placeholder);
+
+  syncPending(el, []);
+  assert.deepEqual(ids(), ['before', 'reply', 'later']);
+  for (const [index, row] of [before, reply, later].entries()) assert.equal(articleRows()[index], row);
+});
+
+test('原生长文的单层同号粘贴包装匹配到原位，出现第二条同文就恢复带时间的占位', () => {
+  const { el } = fixture();
+  const articleRows = () => el.all(node => node.tag === 'article');
+  const ids = () => articleRows().map(node => node.dataset.messageId);
+  const text = '外舰长回话\n' + '这一段是完整回话。'.repeat(80);
+  const wrapped = `\n\n<pasted_content id="663c">\n${text}\n</pasted_content id="663c">\n`;
+  const pending = [{ id: 'waiting', text, status: 'queued', at: '1700000000123000000' }];
+  renderTranscript(el, [
+    { ...message('native', wrapped, 'user'), time: 1700000000122 },
+    { ...message('reply', text), time: 1700000000124 },
+  ]);
+  const [native, reply] = articleRows();
+  syncPending(el, pending);
+  assert.deepEqual(ids(), ['native', 'reply']);
+  assert.equal(native.class('chat-queued').textContent, '排队中');
+  assert.equal(reply.class('chat-queued'), undefined);
+  assert.equal(native.dataset.text, wrapped);
+
+  appendMessages(el, [{ ...message('second', text, 'user'), time: 1700000000125 }]);
+  const second = articleRows().at(-1);
+  syncPending(el, pending);
+  assert.deepEqual(ids(), ['native', 'waiting', 'reply', 'second']);
+  assert.equal(el.all(node => node.className === 'chat-queued').length, 1);
+  assert.equal(articleRows()[1].class('chat-queued').textContent, '排队中');
+
+  syncPending(el, []);
+  assert.deepEqual(ids(), ['native', 'reply', 'second']);
+  for (const [index, row] of [native, reply, second].entries()) assert.equal(articleRows()[index], row);
+  assert.equal(el.class('chat-queued'), undefined);
+});
+
+test('排队匹配只拆一层同号的整段包装', () => {
+  const wrap = (text, open = '663c', close = open) => `<pasted_content id="${open}">\n${text}\n</pasted_content id="${close}">`;
+  for (const text of [wrap('回话', '663c', '1234'), wrap(wrap('回话', '4321')), wrap('回话') + '\n附言']) {
+    const { el } = fixture();
+    renderTranscript(el, [message('native', text, 'user')]);
+    syncPending(el, [{ id: 'waiting', text: '回话', status: 'queued' }]);
+    const [native, placeholder] = el.all(node => node.tag === 'article');
+    assert.equal(native.class('chat-queued'), undefined);
+    assert.equal(placeholder.dataset.messageId, 'waiting');
+  }
+});
+
+test('普通排队占位在当前会话段插入，缺 at 的旧回执仍追加', () => {
+  const { el } = fixture();
+  renderTranscript(el, [
+    { ...message('previous', '本轮消息', 'user'), time: 1700000000122 },
+    { ...message('segment', '新会话'), type: 'notice', kind: 'segment' },
+    { ...message('reply', '本轮回复'), time: 1700000000124 },
+  ]);
+  syncPending(el, [
+    { id: 'timed', text: '本轮消息', status: 'queued', at: '1700000000121000000' },
+    { id: 'legacy', text: '没有时间的回话', status: 'queued' },
+  ]);
+  const rows = el.all(node => node.tag === 'article');
+  assert.deepEqual(rows.map(node => node.dataset.messageId), ['previous', 'segment', 'timed', 'reply', 'legacy']);
+  assert.equal(rows[0].class('chat-queued'), undefined);
+});
+
 test('拆在外面不画思考和工具行、对话照画', async () => {
   const { el } = fixture();
   configureTranscript(el, {

@@ -98,7 +98,7 @@ def decision(home, endpoint, attempts, now, *, tty=None, retries_left=MAX_ATTEMP
             continue
         try:
             cursor, queued, taken = observe(home, {"cli": cli, "position": mark, "text": item["marker"]},
-                                            (), complete=True, verified=current)
+                                            (), complete=True, verified=current, marker_only=True)
         except (OSError, ValueError):
             complete = False
             continue

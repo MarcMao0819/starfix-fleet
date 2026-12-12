@@ -30,6 +30,13 @@ def run(browser, dest, lang):
     create_error = None
     default_model = "minimax-cn-coding-plan/MiniMax-M4"
     flash_model = "minimax-cn-coding-plan/MiniMax-M3.1-Flash"
+    profiles = {
+        "google-ultra": "google-ai-plan/gemini-4-hydrogen",
+        "gemini-api": "google/gemini-4-hydrogen",
+        "openai-api": "openai/gpt-6.1-sol",
+        "claude-api-1": "anthropic/claude-opus-5-5",
+        "claude-api-2": "anthropic/claude-opus-5-5",
+    }
     page.route("**/*", assets["fixture"])
 
     def serve(route):
@@ -49,7 +56,7 @@ def run(browser, dest, lang):
                     dict(id=model, efforts=[]) for model in ("default", default_model, flash_model)]),
                 dict(id="cursor-agent", models=[]),
                 dict(id="agy", models=[]),
-                dict(id="opencode", models=[]),
+                dict(id="opencode", models=[], profiles=[dict(id=p, model=m) for p, m in profiles.items()]),
                 dict(id="other", models=[])])
         elif path == "member-close-preview":
             key = query["member"][0]
@@ -151,22 +158,26 @@ def run(browser, dest, lang):
     page.locator('#membersCol .mrow[data-key="lead"]').click()
     page.locator("#addMemberBtn").click()
     assert dialog.locator("form").get_attribute("novalidate") is not None
-    selects = dialog.locator("select")
-    name = dialog.locator("input").first
+    def field(key, tag="select"):
+        return dialog.locator(f'.member-field[data-field="{key}"] {tag}')
+
+    name = field("name", "input")
+    role_select, parent, vendor, model, effort, seat, profile = (
+        field(key) for key in ("role", "captain", "vendor", "model", "effort", "seat", "profile"))
     expect(name).to_have_attribute("maxlength", "40")
     # Custom validation reports inline field errors without native bubbles and clears on edit.
     name.fill("   ")
-    selects.nth(1).select_option("")
+    parent.select_option("")
     click("新增成员", "Add member")
     expect(name).to_have_attribute("aria-invalid", "true")
     expect(name).to_have_attribute("aria-describedby", "memberOpsErr-name")
     expect(dialog.locator("#memberOpsErr-name")).to_be_visible()
     expect(dialog.locator("#memberOpsErr-name")).to_contain_text("成员名" if zh else "member name")
-    expect(selects.nth(1)).to_have_attribute("aria-invalid", "true")
+    expect(parent).to_have_attribute("aria-invalid", "true")
     expect(dialog.locator("#memberOpsErr-captain")).to_be_visible()
     shot("inline-validation")
     name.fill("!!!@@@###")
-    selects.nth(1).select_option("lead")
+    parent.select_option("lead")
     click("新增成员", "Add member")
     expect(dialog.locator("#memberOpsErr-name")).to_be_visible()
     expect(dialog.locator("#memberOpsErr-name")).to_contain_text("字母、数字或汉字" if zh else "letter, digit")
@@ -175,13 +186,13 @@ def run(browser, dest, lang):
     expect(name).not_to_have_attribute("aria-invalid", "true")
     expect(dialog.locator("#memberOpsErr-captain")).to_be_hidden()
     name.fill("A" * 32)
-    selects.nth(2).select_option("minimax")
+    vendor.select_option("minimax")
     expect(dialog.locator("#memberOpsErr-name")).to_contain_text("31 个字" if zh else "31 characters")
     expect(name).to_have_value("A" * 32)
     click("新增成员", "Add member")
     expect(name).to_have_attribute("aria-invalid", "true")
     assert not writes
-    selects.nth(2).select_option("codex")
+    vendor.select_option("codex")
     expect(dialog.locator("#memberOpsErr-name")).to_be_hidden()
     expect(name).to_have_value("A" * 32)
     name.fill("Sample")
@@ -190,8 +201,8 @@ def run(browser, dest, lang):
     click("新增成员", "Add member")
     expect(dialog.locator("#memberOpsErr-name")).to_be_visible()
     expect(dialog.locator("#memberOpsErr-name")).to_contain_text("同名" if zh else "already exists")
-    expect(dialog.locator("input").first).to_have_value("Sample")
-    expect(dialog.locator("input").first).to_have_attribute("aria-invalid", "true")
+    expect(name).to_have_value("Sample")
+    expect(name).to_have_attribute("aria-invalid", "true")
     create_error = (400, {"error": "invalid_cwd", "field": "cwd"})
     click("新增成员", "Add member")
     expect(dialog.locator("#memberOpsErr-cwd")).to_be_visible()
@@ -203,10 +214,10 @@ def run(browser, dest, lang):
     # Grouped sections, vendor display names, equal heights, badges and no hole on captain role.
     assert dialog.locator("section.member-section").evaluate_all("els => els.map(e => e.dataset.section)") == ["basic", "terminal", "work"]
     assert dialog.locator("section[data-section='basic'] .member-field").evaluate_all("els => els.map(e => e.dataset.field)") == ["name", "role", "captain"]
-    assert dialog.locator("section[data-section='terminal'] .member-field").evaluate_all("els => els.map(e => e.dataset.field)") == ["vendor", "model", "effort", "seat"]
+    assert set(dialog.locator("section[data-section='terminal'] .member-field").evaluate_all(
+        "els => els.map(e => e.dataset.field)")) == {"vendor", "model", "profile", "effort", "seat"}
     assert dialog.locator("section[data-section='work'] .member-field").evaluate_all("els => els.map(e => e.dataset.field)") == ["cwd", "brief"]
-    assert selects.nth(2).locator("option").all_text_contents() == ["Codex", "Claude", "GLM", "MiniMax", "Cursor", "agy", "OpenCode", "other"]
-    vendor, model, effort = selects.nth(2), selects.nth(3), selects.nth(4)
+    assert vendor.locator("option").all_text_contents() == ["Codex", "Claude", "GLM", "MiniMax", "Cursor", "agy", "OpenCode", "other"]
     default_option = model.locator("option").first
     expect(default_option).to_have_text("默认" if zh else "Default")
     vendor.select_option("minimax")
@@ -222,6 +233,22 @@ def run(browser, dest, lang):
     assert {k: v for k, v in writes[-1][1].items() if k != "request_id"} == dict(
         name="Sample", role="crew", vendor="minimax", captain="lead")
     click("完成", "Done")
+    for chosen, fixed_model in profiles.items():
+        page.locator("#addMemberBtn").click()
+        name.fill("Profile QA")
+        expect(profile).to_be_hidden()
+        vendor.select_option("opencode")
+        expect(profile).to_be_visible()
+        assert profile.locator("option").evaluate_all("els => els.map(e => e.value)") == ["", *profiles]
+        profile.select_option(chosen)
+        assert model.locator("option").evaluate_all("els => els.map(e => e.value)") == ["", fixed_model]
+        model.select_option(fixed_model)
+        expect(effort).to_be_disabled()
+        click("新增成员", "Add member")
+        expect(dialog).to_contain_text("成员已新增" if zh else "Member added")
+        payload = writes[-1][1]
+        assert (payload["vendor"], payload["profile"], payload["model"]) == ("opencode", chosen, fixed_model)
+        click("完成", "Done")
     page.locator("#addMemberBtn").click()
     name.fill("Sample")
     expect(default_option).to_have_text("默认" if zh else "Default")
@@ -229,38 +256,38 @@ def run(browser, dest, lang):
         "els => els.filter(e => e.getBoundingClientRect().height > 0).map(e => Math.round(e.getBoundingClientRect().height))"
     )
     assert len(set(heights)) == 1 and heights[0] >= 30, heights
-    assert dialog.locator(".member-field .member-badge").count() == 9
+    assert dialog.locator(".member-field .member-badge").count() == 10
     for role in ["captain", "deputy", "crew"]:
-        selects.nth(0).select_option(role)
+        role_select.select_option(role)
         if role != "captain":
-            expect(selects.nth(1)).to_have_value("lead")
+            expect(parent).to_have_value("lead")
         else:
-            expect(selects.nth(1)).to_be_hidden()
-            assert abs(selects.nth(0).bounding_box()["width"] - name.bounding_box()["width"]) <= 2
+            expect(parent).to_be_hidden()
+            assert abs(role_select.bounding_box()["width"] - name.bounding_box()["width"]) <= 2
         shot("create-" + role)
-    selects.nth(3).select_option("sample")
-    selects.nth(4).select_option("high")
-    expect(selects.nth(5)).to_be_hidden()
-    selects.nth(2).select_option("claude")
-    expect(selects.nth(5)).to_be_visible()
-    expect(selects.nth(5)).to_have_value("pro")
-    assert selects.nth(5).locator("option").all_text_contents() == (["主号", "2 号"] if zh else ["Main", "Seat 2"])
+    model.select_option("sample")
+    effort.select_option("high")
+    expect(seat).to_be_hidden()
+    vendor.select_option("claude")
+    expect(seat).to_be_visible()
+    expect(seat).to_have_value("pro")
+    assert seat.locator("option").all_text_contents() == (["主号", "2 号"] if zh else ["Main", "Seat 2"])
     shot("claude-seat")
-    selects.nth(5).select_option("main")
-    expect(selects.nth(5)).to_have_value("main")
-    selects.nth(2).select_option("other")
-    expect(selects.nth(3)).to_be_disabled()
-    expect(selects.nth(4)).to_be_disabled()
-    expect(selects.nth(5)).to_be_hidden()
-    disabled_style = selects.nth(3).evaluate("el => ({opacity: parseFloat(getComputedStyle(el).opacity), cursor: getComputedStyle(el).cursor, bg: getComputedStyle(el).backgroundColor})")
-    enabled_style = selects.nth(2).evaluate("el => ({opacity: parseFloat(getComputedStyle(el).opacity), bg: getComputedStyle(el).backgroundColor})")
+    seat.select_option("main")
+    expect(seat).to_have_value("main")
+    vendor.select_option("other")
+    expect(model).to_be_disabled()
+    expect(effort).to_be_disabled()
+    expect(seat).to_be_hidden()
+    disabled_style = model.evaluate("el => ({opacity: parseFloat(getComputedStyle(el).opacity), cursor: getComputedStyle(el).cursor, bg: getComputedStyle(el).backgroundColor})")
+    enabled_style = vendor.evaluate("el => ({opacity: parseFloat(getComputedStyle(el).opacity), bg: getComputedStyle(el).backgroundColor})")
     assert disabled_style["opacity"] < enabled_style["opacity"] and disabled_style["cursor"] == "not-allowed" and disabled_style["bg"] != enabled_style["bg"], (disabled_style, enabled_style)
     expect(dialog.locator("#memberOpsHint-cwd")).to_have_text(
         "没有的文件夹请在选择面板里新建" if zh else "To use a new folder, create it in the folder picker."
     )
     expect(dialog.locator(".member-directory button").first).to_have_attribute("aria-describedby", "memberOpsHint-cwd")
     # Default create dialog with Claude seat visible fits in a 700px viewport without hiding its footer.
-    selects.nth(2).select_option("claude")
+    vendor.select_option("claude")
     page.set_viewport_size({"width": 1120, "height": 700})
     fit = dialog.evaluate("""box => {
         const b = box.getBoundingClientRect();
@@ -269,7 +296,7 @@ def run(browser, dest, lang):
     }""")
     page.set_viewport_size({"width": 1080, "height": 760})
     assert fit["sh"] <= fit["ch"] + 2 and fit["footBottom"] <= fit["boxBottom"] + 1, fit
-    selects.nth(2).select_option("other")
+    vendor.select_option("other")
     # Very long chosen folder paths must stay strictly inside the card and middle-truncate cleanly.
     long_path = "/var/tmp/fixture/workspaces/team-alpha/nested-workspace/project-beta"
     page.evaluate("p => { window.pickedPath = p; }", long_path)
@@ -358,7 +385,8 @@ def run(browser, dest, lang):
         expect(dialog).to_contain_text("以后能续接" if zh else "can be resumed")
         shot("crew-"+live)
         cancel()
-    assert [(kind, body.get("vendor")) for kind, body in writes] == [("create", "minimax"), ("create", "other")]
+    assert [(kind, body.get("vendor")) for kind, body in writes] == [
+        ("create", "minimax"), *[("create", "opencode") for _ in profiles], ("create", "other")]
     live = "idle"
     for failure in reasons:
         row_close("sample")
@@ -379,9 +407,9 @@ def run(browser, dest, lang):
         box.close();
         FleetClient.openMemberOperation({action:'create',key:'lead'});
     }""")
-    dialog.locator("form input").first.fill("New sample")
-    dialog.locator("select").nth(2).select_option("claude")
-    expect(dialog.locator("select").nth(5)).to_have_value("pro")
+    name.fill("New sample")
+    vendor.select_option("claude")
+    expect(seat).to_have_value("pro")
     click("新增成员", "Add member")
     expect(dialog).to_contain_text("成员已新增" if zh else "Member added")
     assert writes[-1][1].get("vendor") == "claude" and writes[-1][1].get("seat") == "pro"
@@ -539,7 +567,7 @@ def check_motion(browser, reduced):
     check_ms(dur("#memberOpsErr-name", "animationDuration"), "error")
 
     # Role toggle hides parent cleanly (instant under reduced motion, animated otherwise)
-    dialog.locator("select").nth(0).select_option("captain")
+    dialog.locator('[data-field="role"] select').select_option("captain")
     if reduced:
         assert dialog.locator('.member-field[data-field="captain"]').evaluate("el => el.hidden") is True
     else:
@@ -566,8 +594,8 @@ def check_motion(browser, reduced):
     # Progress step transitions
     page.locator("#addMemberBtn").click()
     expect(dialog.locator("form")).to_be_visible()
-    dialog.locator("input").first.fill("Motion test")
-    dialog.locator("select").nth(0).select_option("captain")
+    dialog.locator('[data-field="name"] input').fill("Motion test")
+    dialog.locator('[data-field="role"] select').select_option("captain")
     dialog.get_by_role("button", name="新增成员", exact=True).click()
     expect(dialog.locator(".member-progress-fill")).to_be_visible()
     check_ms(dur(".member-progress-fill", "transitionDuration"), "stepBar")

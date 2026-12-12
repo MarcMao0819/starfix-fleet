@@ -996,8 +996,11 @@ function addThinking(state, message, list) {
   return entry;
 }
 
-function squash(text) {
-  return String(text || '').replace(/\s+/g, ' ').trim();
+function pendingTextKey(text) {
+  const raw = String(text || '');
+  // Compare the body of a single Claude paste envelope. Keep the raw text for rendering and room attribution.
+  const paste = /^(?:[ \t]*\r?\n)*<pasted_content id="([0-9a-fA-F]{4})">\r?\n([\s\S]*?)\r?\n<\/pasted_content id="\1">(?:\r?\n[ \t]*)*$/.exec(raw);
+  return (paste ? paste[2] : raw).replace(/\s+/g, ' ').trim();
 }
 
 function tagNamed(state, row, className) {
@@ -1214,15 +1217,6 @@ function addMessages(state, messages, container, list = state.entries) {
     if (!message.placeholder) state.raw.set(message.id, message);
     const notice = message.type === 'notice';
     const role = message.role === 'user' ? 'user' : 'assistant';
-    if (list === state.entries && role === 'user' && !message.queued) {
-      for (const earlier of messageRows(state)) {
-        if (earlier.dataset.placeholder === '1' && !earlier.dataset.deliveryId && squash(earlier.dataset.text) === squash(message.text)) {
-          detach(earlier, state.items);
-          dropEntry(state, earlier);
-          state.seen.delete(earlier.dataset.messageId);
-        }
-      }
-    }
     const noticeKind = notice && typeof message.kind === 'string' ? message.kind : '';
     const noticeClass = noticeKind === 'segment' ? 'chat-notice chat-notice-segment'
       : noticeKind === 'history-missing' ? 'chat-notice chat-notice-missing' : 'chat-notice';
@@ -1400,8 +1394,8 @@ function roomEcho(item) {
 /** 还在排队的话标成「排队中」；送到以后拿掉这几个字。对话记录里还没有的那句先补一行。 */
 export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDelivery, recipientKey) {
   const state = view(el, lang);
-  const waiting = new Map();
-  const lost = new Map();
+  const ordinary = new Map();
+  const pendingCounts = new Map();
   const tracked = new Map();
   const known = new Set();
   const livePendingIds = new Set();
@@ -1431,7 +1425,7 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
   for (const item of pending || []) {
     if (roomEcho(item)) continue;
     const text = String(item?.text || '');
-    const key = squash(text);
+    const key = pendingTextKey(text);
     if (!key || !item.id) continue;
     livePendingIds.add(String(item.id));
     if (recipientKey && item.status === 'untracked' &&
@@ -1449,9 +1443,9 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
       tracked.set(item.id, { deliveryId: item.id, recipientKey, text, originalText: text, deliveryStatus: 'queue-failed' });
       continue;
     }
-    const slot = item.status === 'untracked' ? lost : waiting;
-    slot.set(key, { id: String(item.id), text });
+    ordinary.set(String(item.id), { text, key, at: item.at, untracked: item.status === 'untracked' });
   }
+  for (const { key } of ordinary.values()) pendingCounts.set(key, (pendingCounts.get(key) || 0) + 1);
   let lastSegIndex = -1;
   for (let i = state.entries.length - 1; i >= 0; i--) {
     if (isSegmentNode(state.entries[i]?.node)) { lastSegIndex = i; break; }
@@ -1477,9 +1471,24 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
     if (hasUnloadedEarlier && earliestRealMs != null && itemMs < earliestRealMs - 2000) return true;
     return false;
   }
+  const rows = messageRows(state);
+  const native = new Map();
+  for (const row of rows) {
+    if (row.dataset.placeholder || row.dataset.deliveryId || !row.className.split(' ').includes('chat-user')) continue;
+    const key = pendingTextKey(row.dataset.text);
+    if (pendingCounts.has(key)) native.set(key, native.has(key) ? null : row);
+  }
+  const attached = new Map();
+  for (const [id, item] of ordinary) {
+    const row = native.get(item.key);
+    if (!row || pendingCounts.get(item.key) !== 1) continue;
+    attached.set(row, item);
+    ordinary.delete(id);
+  }
+
   let reordered = false;
-  let timedAdded = false;
-  for (const row of messageRows(state)) {
+  let timeChanged = false;
+  for (const row of rows) {
     const id = row.dataset.messageId;
     if (row.dataset.deliveryId || (row.dataset.placeholder && tracked.has(id))) {
       const item = tracked.get(id);
@@ -1488,7 +1497,7 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
         paintTracked(row, item);
         const entry = state.entries.find((e) => e.node === row);
         if (entry && itemMs != null) {
-          if (entry.timeMs == null) { entry.timeMs = itemMs; timedAdded = true; }
+          if (entry.timeMs == null) { entry.timeMs = itemMs; timeChanged = true; }
           if (placeEntryChronologically(state, entry, minIndex)) reordered = true;
         }
         tracked.delete(id);
@@ -1497,34 +1506,35 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
         detach(row, state.items);
         dropEntry(state, row);
         state.seen.delete(id);
+        timeChanged = true;
       }
       continue;
     }
-    const key = squash(row.dataset.text || '');
-    if (row.dataset.placeholder === '1') {
-      if (waiting.has(key)) {
-        dropUntracked(state, row);
-        queuedTag(state, row);
-        waiting.delete(key);
-      } else if (lost.has(key)) {
-        dropQueued(state, row);
-        untrackedTag(state, row);
-        lost.delete(key);
-      } else {
+    const placeholder = row.dataset.placeholder === '1';
+    const item = placeholder ? ordinary.get(id) : attached.get(row);
+    if (placeholder) {
+      if (!item) {
         detach(row, state.items);
         dropEntry(state, row);
-        state.seen.delete(row.dataset.messageId);
+        state.seen.delete(id);
+        timeChanged = true;
+        continue;
       }
-      continue;
+      ordinary.delete(id);
+      const entry = state.entries.find(e => e.node === row);
+      const timeMs = parseTimeMs(item.at);
+      if (entry && timeMs != null && entry.timeMs !== timeMs) {
+        entry.timeMs = timeMs;
+        timeChanged = true;
+        if (placeEntryChronologically(state, entry, minIndex)) reordered = true;
+      }
     }
-    if (waiting.has(key)) {
+    if (item && !item.untracked) {
       dropUntracked(state, row);
       queuedTag(state, row);
-      waiting.delete(key);
-    } else if (lost.has(key)) {
+    } else if (item?.untracked) {
       dropQueued(state, row);
       untrackedTag(state, row);
-      lost.delete(key);
     } else {
       dropQueued(state, row);
       dropUntracked(state, row);
@@ -1554,30 +1564,28 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
     }
   }
 
+  function addPlaceholder(id, text, at, untracked = false) {
+    addMessages(state, [{ id, role: 'user', type: 'text', text, at, untracked, placeholder: true }], state.items);
+    const entry = state.entries.at(-1);
+    if (entry.timeMs != null) {
+      timeChanged = true;
+      if (placeEntryChronologically(state, entry, minIndex)) reordered = true;
+    }
+    return entry.node;
+  }
+
   for (const item of tracked.values()) {
     if (state.seen.has(item.deliveryId)) continue;
     const itemTime = item.at ?? item.time ?? item.ts;
     const itemMs = parseTimeMs(itemTime);
     if (shouldSkipHistoricalTracked(item, itemMs)) continue;
-    addMessages(state, [{ id: item.deliveryId, role: 'user', type: 'text', text: item.text,
-      time: itemMs != null ? itemTime : undefined, queued: true, placeholder: true }], state.items);
-    const entry = state.entries.at(-1);
-    if (entry?.node) paintTracked(entry.node, item);
-    if (itemMs != null) {
-      timedAdded = true;
-      if (placeEntryChronologically(state, entry, minIndex)) reordered = true;
-    }
+    paintTracked(addPlaceholder(item.deliveryId, item.text, itemTime), item);
   }
-  const extra = [];
-  for (const item of waiting.values()) {
-    if (!state.seen.has(item.id)) extra.push({ id: item.id, role: 'user', type: 'text', text: item.text, queued: true, placeholder: true });
+  for (const [id, item] of ordinary) {
+    if (!state.seen.has(id)) addPlaceholder(id, item.text, item.at, item.untracked);
   }
-  for (const item of lost.values()) {
-    if (!state.seen.has(item.id)) extra.push({ id: item.id, role: 'user', type: 'text', text: item.text, untracked: true, placeholder: true });
-  }
-  if (extra.length) addMessages(state, extra, state.items);
   if (reordered) syncItems(el, state);
-  else if (timedAdded) syncTimeDividers(state);
+  else if (timeChanged) syncTimeDividers(state);
   state.empty.hidden = state.seen.size > 0;
 }
 

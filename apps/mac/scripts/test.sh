@@ -39,6 +39,8 @@ fi
 export FLEET_TEST_QUIET_WINDOWS=1
 # 测试实例：投递总闸据此拒投 iTerm、只许投本测试私有目录下的 tmux（scripts/lib/isolation_guard.py）
 export FLEET_TEST_ISOLATED=1
+# 从 tmux 启动测试时，别把外层窗格当成隔离实例的投递发送者。
+unset TMUX TMUX_PANE
 
 # 看板 stderr 默认写进用户家目录下的日志。外层给的 STARFIX_LOG_DIR 是绝对路径才沿用
 # （配对夹具会自己设）。没设、空白（含 Unicode 空白，Swift 那边会判成没设、落回真日志目录）、

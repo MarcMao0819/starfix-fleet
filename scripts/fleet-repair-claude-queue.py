@@ -10,10 +10,11 @@ import fleet_recall as ledger
 from sessions import confirmation_files, send_confirmation
 
 
-def queued_once(row):
+def single_attempt(row):
     attempts = row.get("attempts")
-    return (isinstance(attempts, list) and len(attempts) == 1
-            and isinstance(attempts[0], dict) and attempts[0].get("result") == "queued")
+    if isinstance(attempts, list) and len(attempts) == 1 and isinstance(attempts[0], dict):
+        return attempts[0].get("result")
+    return None
 
 
 def candidate(row):
@@ -25,7 +26,7 @@ def candidate(row):
     if status == "queued":
         if row.get("queue") != "cli":
             return False
-    elif status != "unconfirmed" or not queued_once(row):
+    elif status != "unconfirmed" or single_attempt(row) not in ("queued", "delivered", "interrupted"):
         return False
     position, binding = row.get("position"), row.get("sessionBinding")
     return (not row.get(ledger.DISMISSED) and not row.get("local")
@@ -40,10 +41,6 @@ def candidate(row):
             and row.get("recipientKey") in (None, position["member"])
             and all(type(position.get(key)) is int for key in ("dev", "ino", "offset", "next"))
             and 0 <= position["offset"] <= position["next"] and isinstance(position.get("aligned"), bool))
-
-
-def claims(home):
-    return [row["confirmTake"] for row in ledger._iter_rows(home, statuses={"delivered"}) if row.get("confirmTake")]
 
 
 def main(argv=None):
@@ -61,7 +58,7 @@ def main(argv=None):
         parser.error("the sender lock directory is outside the selected test instance")
 
     errors = False
-    claimed = claims(home)
+    claimed = send_confirmation.receipt_claims(home)
     for row in ledger._iter_rows(home, statuses={"queued", "unconfirmed"}):
         if not candidate(row):
             continue
@@ -72,8 +69,9 @@ def main(argv=None):
                 if args.apply and ledger.load(home, ident) != row:
                     continue
                 if args.apply:
-                    claimed = claims(home)
-                position, _, taken = send_confirmation.observe(home, row, claimed, replay=True)
+                    claimed = send_confirmation.receipt_claims(home)
+                ordered = row["status"] == "unconfirmed" and single_attempt(row) in ("delivered", "interrupted")
+                position, _, taken = send_confirmation.observe(home, row, claimed, replay=True, ordered_replay=ordered)
                 if taken is None:
                     continue
                 if args.apply and not send_confirmation.record_take(home, dict(row), position, taken, {}):

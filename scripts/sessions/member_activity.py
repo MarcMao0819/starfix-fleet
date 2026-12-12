@@ -612,7 +612,7 @@ class MemberActivity:
         activity.update(codex_activity)
         agy_activity, agy_checks = self.read_agy(processes, agy_members, rows, member_panes)
         activity.update(agy_activity)
-        activity.update(self.read_opencode(processes, opencode_members))
+        activity.update(self.read_opencode(processes, opencode_members, rows))
         for key, row in rows.items():
             if key in activity or settled.get(key) in SUPPORTED or row.get("backend") != "iterm":
                 continue
@@ -749,7 +749,7 @@ class MemberActivity:
                 activity[key] = judged
         return activity, check_screen
 
-    def read_opencode(self, processes, members):
+    def read_opencode(self, processes, members, rows=None):
         """Session id comes from the command when present. Otherwise one file lookup for the working directory."""
         if not members:
             return {}
@@ -767,7 +767,9 @@ class MemberActivity:
                     found[sid] = proc
             if len(found) == 1:
                 sid = next(iter(found))
-                judged = opencode_reader.activity_for(sid)
+                profile = (rows or {}).get(key, {}).get("profile")
+                judged = (opencode_reader.activity_for(sid, opencode_reader.database_path(profile)) if profile
+                          else opencode_reader.activity_for(sid))
                 if judged:
                     activity[key] = judged
             elif not found:
@@ -779,8 +781,8 @@ class MemberActivity:
             opened = processes.open_files(pids=pids, timeout=CODEX_FILES_TIMEOUT)
         except (OSError, subprocess.SubprocessError, fleet_import.ImportErrorDetail):
             return activity
-        database = opencode_reader.database_path()
         for key, candidates in need_cwd.items():
+            database = opencode_reader.database_path((rows or {}).get(key, {}).get("profile"))
             directories = set()
             for proc in candidates:
                 cwd = opened.get(proc.pid, (None, []))[0]

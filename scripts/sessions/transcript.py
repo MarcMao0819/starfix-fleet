@@ -36,6 +36,8 @@ INTERNAL_TOOLS = {"spawn_agent", "send_input", "wait_agent", "close_agent", "res
 CALL_TYPES = {"function_call", "custom_tool_call", "tool_use"}
 RESULT_TYPES = {"function_call_output", "custom_tool_call_output", "tool_result"}
 CLAUDE_DELIVERY_REASONS = ("absorbed_mid_turn", "delivered_to_agent")
+CLAUDE_PASTE_TAG = re.compile(r"</?pasted_content\b", re.I)
+CLAUDE_PASTE = re.compile(r'<pasted_content id="([0-9a-f]{4})">\n(.*)\n</pasted_content id="\1">', re.S)
 
 
 def obj(value):
@@ -461,6 +463,34 @@ def _utterance_has(needle, utterance):
     return len(wanted) >= 8 and wanted in whole
 
 
+def claude_paste_matches(needle, utterance):
+    """Return None for plain text, or the result of a literal pasted-input comparison."""
+    if not isinstance(utterance, str) or not CLAUDE_PASTE_TAG.search(utterance):
+        return None
+    if needle in (utterance, utterance + "\n"):
+        return True
+    wrapped = CLAUDE_PASTE.fullmatch(utterance)
+    return bool(wrapped and needle in (wrapped[2], wrapped[2] + "\n")
+                and not CLAUDE_PASTE_TAG.search(wrapped[2]))
+
+
+def claude_delivery_matches(needle, utterance, *, whole=False):
+    """Use the native paste rules for tagged input and the prior rules for plain input."""
+    pasted = claude_paste_matches(needle, utterance)
+    if pasted is not None:
+        return pasted
+    if whole:
+        return bool(isinstance(utterance, str) and utterance and squash(needle) == squash(utterance))
+    return _utterance_has(needle, utterance)
+
+
+def claude_delivery_text(parts):
+    raw = content(parts)
+    shown = visible(raw)
+    # An injected block can leave its separating blank lines outside the paste.
+    return shown.strip() if shown != raw else shown
+
+
 def _submitted_text(item):
     """Text of a user turn the model received. A prompt still waiting in the queue is not one."""
     if item.get("type") != "user" or item.get("toolUseResult") is not None:
@@ -468,7 +498,8 @@ def _submitted_text(item):
     role, parts = blocks(item, "claude")
     if role != "user":
         return ""
-    return visible(content(parts)).strip()
+    text = claude_delivery_text(parts)
+    return text if CLAUDE_PASTE_TAG.search(text) else text.strip()
 
 
 def _queue_view(row):
@@ -536,7 +567,9 @@ def _queue_state(path):
         kept = []
         promoted = False
         for lifted_at, text in lifted:
-            if when + 1_000_000_000 < lifted_at or not _utterance_has(text, body):
+            pasted = claude_paste_matches(text, body)
+            same = _utterance_has(text, body) if pasted is None else pasted
+            if when + 1_000_000_000 < lifted_at or not same:
                 kept.append((lifted_at, text))
             else:
                 taken.append((when, text))
@@ -547,7 +580,12 @@ def _queue_state(path):
     def same_utterance(left, right):
         if not isinstance(left, str) or not isinstance(right, str):
             return False
-        if left == right or squash(left) == squash(right):
+        if left == right:
+            return True
+        pasted = claude_paste_matches(left, right)
+        if pasted is not None:
+            return pasted
+        if squash(left) == squash(right):
             return True
         return _utterance_has(left, right) or _utterance_has(right, left)
 
@@ -584,7 +622,8 @@ def _queue_state(path):
                 chosen = None
                 loose = None
                 for index, queued in enumerate(pending):
-                    if queued == body or squash(queued) == wanted:
+                    pasted = claude_paste_matches(queued, body)
+                    if queued == body or pasted or (pasted is None and squash(queued) == wanted):
                         chosen = index
                         break
                     if loose is None and same_utterance(queued, body):

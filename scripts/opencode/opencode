@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Launch only the pinned, isolated OpenCode Mini profile."""
+import argparse
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+
+SCRIPTS = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPTS / "usage"))
+from api_seats import check, locations
+from lib.opencode_profiles import MODELS, directory, executable
+
+
+def configuration(profile, port):
+    provider = MODELS[profile].split("/")[0]
+    def deny(action, resource="*"):
+        return dict(action=action, resource=resource, effect="deny")
+    policies = [deny("provider.use"), dict(action="provider.use", resource=provider, effect="allow"),
+                deny("mcp.use"), deny("skill.use"), deny("plugin.use"), deny("experimental.server.pair")]
+    for tool in ("browser*", "*computer*", "desktop*", "websearch", "webfetch"):
+        policies.append(deny("tool.use", tool + ":*"))
+    config = dict(model=MODELS[profile], update="disable", share="disabled", automations=False,
+                  policies=policies, instructions=[], mcp={"servers": {}}, timezone="Asia/Singapore")
+    if profile != "google-ultra":
+        version = "v1beta" if provider == "google" else "v1"
+        env_key = {"google": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}[provider]
+        if type(port) is not int or not 1 <= port <= 65535:
+            raise ValueError("invalid gateway port")
+        config["providers"] = {provider: {"env": [env_key], "settings": {
+            "baseURL": f"http://127.0.0.1:{port}/{profile}/{version}", "apiKey": "local-placeholder"}}}
+    return config
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("command", choices=("mini",))
+    parser.add_argument("--standalone", action="store_true", required=True)
+    parser.add_argument("--profile", choices=MODELS, required=True)
+    parser.add_argument("--model")
+    parser.add_argument("--session")
+    args = parser.parse_args()
+    profile = args.profile
+    model = MODELS[profile]
+    if args.model and args.model != model:
+        parser.error("model not in profile")
+    home = Path.home().resolve()
+    fleet = Path(os.environ.get("FLEET_HOME", home / "fleet-data")).resolve()
+    config, ledger = locations(home, fleet)
+    check(profile, home, fleet)
+    port = None if profile == "google-ultra" else json.loads(config.read_bytes())["port"]
+    content = json.dumps(configuration(profile, port), separators=(",", ":"))
+    root = directory(profile, home)
+    env = {k: os.environ[k] for k in ("TERM", "COLORTERM", "LANG", "LC_CTYPE", "TMUX", "TMUX_PANE") if k in os.environ}
+    for key, folder in dict(HOME="home", XDG_CONFIG_HOME="config", XDG_DATA_HOME="data",
+                            XDG_CACHE_HOME="cache", XDG_STATE_HOME="state", TMPDIR="tmp").items():
+        path = root / folder
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        env[key] = str(path)
+    env.update(PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin", SHELL="/bin/zsh", TZ="Asia/Singapore",
+               OPENCODE_CONFIG_CONTENT=content, OPENCODE_FLAGS="-home_memory", OPENCODE_DISABLE_PROJECT_CONFIG="1", OPENCODE_DISABLE_AUTOUPDATE="1",
+               OPENCODE_DISABLE_CLAUDE_CODE="1", OPENCODE_DISABLE_MODELS_FETCH="1", OPENCODE_DISABLE_FREE_MODELS="1")
+    if profile != "google-ultra":
+        provider = model.split("/")[0]
+        env[{"google": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}[provider]] = "local-placeholder"
+    # The inherited kernel restrictions apply to shell tools and their children even when paths are indirect.
+    restricted = [config.parent, home/".opencode", home/".config/opencode", home/".local/share/opencode",
+                  home/".cache/opencode", home/".local/state/opencode",
+                  home/".claude", home/".codex", home/".ssh", fleet/"crew"/"memory"]
+    restricted.extend(directory(other, home) for other in MODELS if other != profile)
+    policy = ['(version 1)', '(allow default)']
+    for path in restricted:
+        policy.append('(deny file-read* file-write* (subpath ' + json.dumps(str(path.resolve())) + '))')
+    for path in (ledger, SCRIPTS, executable(home).parent):
+        policy.append('(deny file-write* (subpath ' + json.dumps(str(path.resolve())) + '))')
+    policy += ['(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/usr/sbin/screencapture"))']
+    if profile != "google-ultra":
+        policy += ['(deny network-outbound (remote ip "*:*"))',
+                   '(allow network-outbound (remote ip "localhost:*"))']
+    argv = ["/usr/bin/sandbox-exec", "-p", "\n".join(policy), str(executable(home)), "mini", "--standalone", "--model", model]
+    if args.session:
+        argv.extend(["--session", args.session])
+    os.execve(argv[0], argv, env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, sqlite3.Error) as exc:
+        sys.exit("OpenCode profile unavailable: " + type(exc).__name__)

@@ -162,6 +162,9 @@ native_claude() {
   python3 -B "$SCRIPT_DIR/deferred_send.py" claude-native "$1" "$tty"
 }
 case "$active_command" in
+  opencode)
+    python3 -B "$SCRIPT_DIR/lib/opencode_profiles.py" "$KEY" || finish_send 2 target-rate-limited TARGET_RATE_LIMITED
+    ;;
   agy|antigravity)
     agy_pane="$(fleet_tmux list-panes -s -t "=$KEY:" -F "$agy_pane_format")" ||
       finish_send 3 session-mismatch SESSION_MISMATCH
@@ -308,6 +311,20 @@ read_codex_composer() {
   fleet_tmux capture-pane -e -p -t "$pane_target" | python3 -B "$COMPOSER_DIR/codex_composer.py" tmux
 }
 
+handoff_inline_status() {
+  # A short signed-in pane retains the styled fields even when the title is clipped.
+  local ident="$1" sid
+  sid="$(fleet_tmux capture-pane -e -p -J -S -60 -t "$pane_target" |
+    python3 -B "$SCRIPT_DIR/steward/codex_status.py" clipped-inline)" || return 0
+  [ -n "$sid" ] || return 0
+  verify_steward_pane && handoff_foreground || finish_send 1 foreground-changed UNCONFIRMED
+  if [ "$sid" != "$FLEET_HANDOFF_OLD" ] && [[ "$HANDOFF_BEFORE" == *"$sid"* ]]; then
+    finish_send 1 unchanged-status UNCONFIRMED
+  fi
+  draft_store clear "$ident"
+  finish_send 0 delivered "STATUS_SESSION $sid"
+}
+
 handoff_status_panel() {
   local ident="$1" reader="$SCRIPT_DIR/steward/codex_status.py" tab sid key current
   local -a client
@@ -335,7 +352,9 @@ handoff_status_panel() {
   codex_watch wait-composer-empty && refresh_composer && [ "$TARGET_STATE" = IDLE ] &&
     verify_steward_pane && handoff_foreground || finish_send 1 unconfirmed UNCONFIRMED
   draft_store clear "$ident"
-  [ "$sid" != "$FLEET_HANDOFF_OLD" ] && [[ "$HANDOFF_BEFORE" != *"$sid"* ]] || finish_send 0 delivered DELIVERED
+  if [ "$sid" != "$FLEET_HANDOFF_OLD" ] && [[ "$HANDOFF_BEFORE" == *"$sid"* ]]; then
+    finish_send 1 unchanged-status UNCONFIRMED
+  fi
   finish_send 0 delivered "STATUS_SESSION $sid"
 }
 

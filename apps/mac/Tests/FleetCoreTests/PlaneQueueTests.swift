@@ -33,7 +33,8 @@ struct PlaneQueueTests {
             .write(to: dir.appendingPathComponent("terminal.json"))
         let env = try terminalEnv(dir)
 
-        #expect(await Delivery.send(env, key: "pilot", text: message) == .queued)
+        let result = await Delivery.send(env, key: "pilot", text: message)
+        #expect(result == .queued)
         let queued = try json(dir.appendingPathComponent("terminal.json"))
         #expect(queued["queue"] as? [String] == [message])
         #expect((queued["draft"] as? String)?.isEmpty == true)

@@ -238,6 +238,9 @@ def _record_ok(vendor, sid, row, table, key):
     if vendor == "cursor-agent":
         return _cursor_owned(row, sid)
     if vendor == "opencode":
+        if profile := row.get("profile"):
+            from sessions import opencode_reader
+            return opencode_reader.has_session(opencode_reader.database_path(profile), sid)
         return bool(sid)
     argv = row.get("resume_argv")
     return isinstance(argv, list) and session_argument(argv, sid) >= 0

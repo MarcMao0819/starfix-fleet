@@ -217,6 +217,11 @@ def add(args, path, table, members, previous):
             if args.start or args.attach is not None:
                 raise MemberError("接管中成员必须由导入命令启动")
             row["import_token"] = args.import_token
+    if profile := getattr(args, "profile", None):
+        from lib.opencode_profiles import MODELS
+        if profile not in MODELS or launch_family(row.get("cmd")) != "opencode":
+            raise MemberError("该档只适用于 OpenCode 新窗")
+        row.update(vendor="opencode", profile=profile, auto_handoff=False)
     if getattr(args, "seat", None):
         if row.get("vendor") != "claude":
             raise MemberError("只有 Claude 成员可以指定座位")
@@ -665,6 +670,7 @@ def parser():
     register.add_argument("--execution-location", choices=("local", "cloud", "unknown"))
     register.add_argument("--model")
     register.add_argument("--display-vendor")
+    register.add_argument("--profile")
     register.add_argument("--seat", choices=("main", "pro"))
     register.add_argument("--minimax-key-file", action="store_true")
     register.add_argument("--effort", choices=("minimal", "low", "medium", "high", "xhigh", "max", "ultra"))

@@ -17,6 +17,25 @@ from test_member_create_fixes import FAKE_OPENCODE, MemberCreateFixBase
 
 
 class MemberCreateVendorTests(MemberCreateFixBase):
+    def test_opencode_profile_commands_are_pinned_and_registered(self):
+        profiles = member_create.opencode_profiles
+        exe = profiles.executable()
+        exe.parent.mkdir(parents=True)
+        exe.touch(mode=0o700)
+        for profile, model in profiles.MODELS.items():
+            prepared = member_create.precheck(dict(name="Test", role="captain", vendor="opencode", profile=profile))
+            argv = shlex.split(prepared["command"])
+            self.assertEqual(argv, [str(ops.SCRIPTS / "opencode/opencode"), "mini", "--standalone",
+                                    "--profile", profile, "--model", model])
+            self.assertIn(profile, prepared["name"])
+            notice = subprocess.run([sys.executable, str(ops.SCRIPTS / "fleet-member.py"), "add",
+                                     "--role=captain", "--key=" + profile, "--name=" + prepared["name"],
+                                     "--cmd=" + prepared["command"], "--profile=" + profile, "--cwd=" + str(self.home)],
+                                    capture_output=True)
+            self.assertEqual(notice.returncode, 0, notice.stderr)
+            row = json.loads(self.table.read_text())[profile]
+            self.assertEqual((row["vendor"], row["profile"], row["auto_handoff"]), ("opencode", profile, False))
+
     def make_fake_claude_env_recorder(self):
         script = (
             "#!/bin/sh\n"

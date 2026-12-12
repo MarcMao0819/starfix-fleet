@@ -241,7 +241,7 @@ def receipt_rows(home, row, current, *, earlier=False, registered=False):
 def taken_ids(rows, path, cli):
     """Return durable occurrence IDs; a second reader must reserve the same input."""
     from fleet_recall import contained, squash
-    from sessions.transcript import claude_taken
+    from sessions.transcript import claude_paste_matches, claude_taken
     if not rows:
         return {}
     stat = os.stat(path)
@@ -286,7 +286,10 @@ def taken_ids(rows, path, cli):
                 continue
             if mark and pos < mark["offset"] or not mark and (not when or when < row["at"]):
                 continue
-            if body == squash(text) or (squash(text) not in exact and contained(body, text)):
+            pasted = claude_paste_matches(row["text"], text) if cli == "claude" else None
+            same = (body == squash(text) or (squash(text) not in exact and contained(body, text))
+                    if pasted is None else pasted)
+            if same:
                 used.add((pos, body))
                 taken[row["id"]] = [stat.st_dev, stat.st_ino, pos]
                 break

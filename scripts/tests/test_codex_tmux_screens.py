@@ -7,7 +7,7 @@ SCRIPTS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS / "lib"))
 sys.path.insert(0, str(SCRIPTS))
 sys.path.insert(0, str(SCRIPTS / "tests/fixtures"))
-from codex_screens import codex_screen
+from codex_screens import account_screen, codex_screen
 import codex_composer as composer
 from steward import codex_status, handoff_terminal
 
@@ -71,3 +71,17 @@ class CodexScreenTests(unittest.TestCase):
         self.assertEqual(codex_status.panel(page + codex_screen("0.175.0", "idle")), ("", ""))
         duplicate = page.replace("Collaboration mode:", "Session:")
         self.assertEqual(codex_status.panel(duplicate), ("", ""))
+
+    def test_signed_in_status_on_a_detached_pane(self):
+        frame = account_screen("0.171.0", "inline")
+        sid = codex_status.clipped_inline_session(frame)
+        self.assertRegex(sid, "^" + codex_status.SESSION_ID + "$")
+        self.assertEqual(codex_status.clipped_inline_session(account_screen("0.171.0", "named-inline")), sid)
+        self.assertFalse(codex_status.clipped_inline_session(frame.replace("Account:", "Note:")))
+        self.assertFalse(codex_status.clipped_inline_session(frame.replace("Account:", "Session:")))
+        self.assertFalse(codex_status.clipped_inline_session(handoff_terminal.plain(frame)))
+        self.assertFalse(codex_status.clipped_inline_session(frame + account_screen("0.171.0", "startup")))
+        for name in ("overview", "session"):
+            self.assertEqual(codex_status.panel(account_screen("0.175.0", name)),
+                             (name, sid if name == "session" else ""))
+        self.assertEqual(codex_status.panel(account_screen("0.175.0", "closed")), ("", ""))

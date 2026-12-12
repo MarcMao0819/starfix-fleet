@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "fixtures"))
 import fleet_recall
 import send_feed
 from fleet_env import child_env
-from sessions import confirmation_files, member_transcript, send_confirmation, terminal_receipts
+from sessions import confirmation_files, member_transcript, send_confirmation, terminal_receipts, transcript
 from steward import delivery_retry
 
 
@@ -393,6 +393,138 @@ class SendConfirmationTests(unittest.TestCase):
     def confirm(self, ident, elapsed):
         return fleet_recall.confirm(ident, home=self.home, now=self.at + elapsed * send_confirmation.SECOND)
 
+    def pasted_sample(self):
+        fixtures = Path(__file__).resolve().parent / "fixtures"
+        text = (fixtures / "claude-pasted-text.txt").read_text()
+        enqueue, card, remove, user = map(json.loads, (fixtures / "claude-pasted-wrapper.jsonl").read_text().splitlines())
+        for event in (enqueue, card, card["attachment"], remove, user):
+            event["timestamp"] = datetime.fromtimestamp(event.pop("timestamp_ms") / 1000, timezone.utc).isoformat()
+        self.at = transcript.iso_ns(card["timestamp"]) - 1
+        return text, enqueue, card, remove, user
+
+    def test_pasted_user_turn_confirms_direct_submission(self):
+        text, _, _, _, user = self.pasted_sample()
+        self.at = transcript.iso_ns(user["timestamp"]) - 1
+        self.append(user)
+        row = self.submit("pasted-direct", text)
+        self.assertEqual(self.confirm(row["id"], 2), "written")
+        self.append(user)
+        self.assertEqual(self.confirm(row["id"], 3), "delivered")
+
+    def test_claude_user_turn_ignores_injected_blocks_before_matching(self):
+        text, _, _, _, user = self.pasted_sample()
+        for label, body in (("plain", text), ("pasted", user["message"]["content"])):
+            with self.subTest(label=label):
+                row = self.submit(f"injected-{label}", text)
+                self.append(self.user("<system-reminder>before</system-reminder>\n" + body
+                                      + "\n<environment_context>after</environment_context>"))
+                self.assertEqual(self.confirm(row["id"], 2), "delivered")
+
+    def test_claude_confirms_one_missing_final_lf_and_literal_wrapper_text(self):
+        text, _, _, _, user = self.pasted_sample()
+        self.submit("pasted-final-lf", text + "\n")
+        self.append(user)
+        self.assertEqual(self.confirm("pasted-final-lf", 2), "delivered")
+        self.submit("plain-final-lf", text + "\n")
+        self.append(self.user(text))
+        self.assertEqual(self.confirm("plain-final-lf", 2), "delivered")
+        self.submit("literal-tags", user["message"]["content"])
+        self.append(user)
+        self.assertEqual(self.confirm("literal-tags", 2), "delivered")
+
+    def test_pasted_queue_cue_and_card_before_remove_across_polls(self):
+        text, enqueue, card, remove, _ = self.pasted_sample()
+        row = self.submit("pasted-cue", text)
+        repeat = self.submit("pasted-repeat", text, "queued")
+        self.append(enqueue)
+        self.assertEqual(self.confirm(row["id"], 1), "written")
+        offset = self.path.stat().st_size
+        self.append(card)
+        self.assertEqual(self.confirm(row["id"], 2), "queued")
+        self.assertEqual(self.confirm(row["id"], 60), "queued")
+        self.append({**remove, "commandUuid": "another-command"})
+        self.append({**remove, "deliveryId": "another-delivery"})
+        self.assertEqual(self.confirm(row["id"], 61), "queued")
+        self.append(remove)
+        self.assertEqual(self.confirm(row["id"], 62), "delivered")
+        landed = fleet_recall.load(self.home, row["id"])
+        self.assertEqual(landed["confirmTake"][2], offset)
+        self.assertNotIn("claudeCards", landed["position"])
+        self.assertEqual(self.confirm(repeat["id"], 62), "queued")
+
+    def test_pasted_remove_then_card_confirms_timed_out_queue(self):
+        text, enqueue, card, remove, _ = self.pasted_sample()
+        row = self.submit("pasted-late", text, "queued")
+        self.append(enqueue)
+        self.append(remove)
+        watch = send_confirmation.WATCH_SECONDS
+        self.assertEqual(self.confirm(row["id"], watch), "unconfirmed")
+        self.assertTrue(fleet_recall.load(self.home, row["id"])["queueTimedOut"])
+        attachment = card["attachment"]
+        older = datetime.fromisoformat(attachment["timestamp"]) - timedelta(seconds=1)
+        self.append({**card, "attachment": {**attachment, "timestamp": older.isoformat()}})
+        self.assertEqual(self.confirm(row["id"], watch + 30), "unconfirmed")
+        self.append(card)
+        self.assertEqual(self.confirm(row["id"], watch + 60), "delivered")
+
+    def test_pasted_repair_previews_existing_receipt_at_eof(self):
+        text, enqueue, card, remove, _ = self.pasted_sample()
+        row = self.submit("pasted-repair", text, "queued")
+        for item in enqueue, card, remove:
+            self.append(item)
+        row["position"].update(next=self.path.stat().st_size, claudeRemoves={})
+        fleet_recall.save(self.home, row)
+        self.assertEqual(self.repair("--dry-run").splitlines(), ["pasted-repair queued -> delivered"])
+        self.assertEqual(fleet_recall.load(self.home, row["id"]), row)
+        self.assertEqual(self.confirm(row["id"], 4), "delivered")
+
+    def test_legacy_receipt_needs_the_exact_pasted_body(self):
+        text, enqueue, _, _, user = self.pasted_sample()
+        self.at = transcript.iso_ns(user["timestamp"]) - 1
+        short = self.submit("legacy-pasted-short", text.splitlines()[0], "queued")
+        exact = self.submit("legacy-pasted-exact", text, "queued")
+        for row in short, exact:
+            fleet_recall.save(self.home, dict(row, position=None))
+        self.append(enqueue)
+        self.append({**enqueue, "operation": "dequeue"})
+        self.append(user)
+        self.append({**enqueue, "operation": "popAll", "content": ""})
+        self.assertEqual(transcript.queue_lifted(self.path), [])
+        terminal_receipts.settle_member(self.home, exact, "seat", [self.path], lambda: None)
+        self.assertEqual(fleet_recall.load(self.home, exact["id"])["status"], "delivered")
+        self.assertEqual(fleet_recall.load(self.home, short["id"])["status"], "queued")
+
+    def test_invalid_pasted_inputs_do_not_queue_or_confirm(self):
+        text, _, card, remove, user = self.pasted_sample()
+        wrapped = user["message"]["content"]
+        invalid = {
+            "nested": wrapped.replace(text, wrapped),
+            "mismatched": wrapped.replace('</pasted_content id="ae1a">', '</pasted_content id="a91a">'),
+            "nonhex": wrapped.replace("ae1a", "zzzz"),
+            "short-id": wrapped.replace("ae1a", "ae1"),
+            "long-id": wrapped.replace("ae1a", "ae1aa"),
+            "uppercase-id": wrapped.replace("ae1a", "AE1A"),
+            "crlf": wrapped.replace("\n", "\r\n"),
+            "extra-outside": wrapped + "\nextra",
+            "injected-and-extra-outside": "<system-reminder>hidden</system-reminder>\nextra\n" + wrapped,
+            "whitespace-outside": "\n" + wrapped,
+            "trailing-whitespace-outside": wrapped + "\n",
+            "extra-inside": wrapped.replace(text, text + " extra"),
+            "prefix-inside": wrapped.replace(text, text.splitlines()[0]),
+            "changed-whitespace": wrapped.replace(text, text.replace("\n", " ")),
+        }
+        for label, bad in invalid.items():
+            with self.subTest(label=label):
+                row = self.submit(f"pasted-{label}", text)
+                self.append(self.user(bad))
+                self.append({**card, "attachment": {**card["attachment"], "prompt": bad}})
+                self.append(remove)
+                self.assertEqual(self.confirm(row["id"], 2), "written")
+                queued = self.submit(f"pasted-remove-{label}", text, "queued")
+                self.append({**remove, "content": bad})
+                self.append(card)
+                self.assertEqual(self.confirm(queued["id"], 3), "queued")
+
     def test_written_delivered_and_feed_keep_legacy_status(self):
         self.append(self.user("previous user line"))
         row = self.submit("first", "first real message")
@@ -442,8 +574,9 @@ class SendConfirmationTests(unittest.TestCase):
         self.append({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
                                                             "origin": {"kind": "tool"}, "prompt": text}})
         self.assertEqual(self.confirm("cli", 2), "written")
+        prompt = "<system-reminder>queued metadata</system-reminder>\n  claude waiting\ninput  "
         self.append({"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
-                                                            "origin": {"kind": "human"}, "prompt": text}})
+                                                            "origin": {"kind": "human"}, "prompt": prompt}})
         self.assertEqual(self.confirm("cli", 3), "queued")
         self.assertEqual(fleet_recall.load(self.home, "cli")["queue"], "cli")
         self.assertEqual(self.confirm("cli", 90), "queued")
@@ -521,6 +654,98 @@ class SendConfirmationTests(unittest.TestCase):
         command = [sys.executable, str(SCRIPTS / "fleet-repair-claude-queue.py"), "--fleet-home", str(self.home)]
         return run([*command, *mode], capture_output=True, text=True, check=True).stdout
 
+    def repair_sample(self, ident, text, attempt, events):
+        self.path = self.home / f"{ident}.jsonl"
+        self.path.touch()
+        row = self.submit(ident, text, "queued" if attempt == "queued" else "delivered")
+        for event in events:
+            self.append(event)
+        row.update(status="unconfirmed", stage="unconfirmed", confirmStopped=True)
+        row.pop("queue", None)
+        row["attempts"][0]["result"] = attempt
+        row["position"]["next"] = self.path.stat().st_size
+        fleet_recall.save(self.home, row)
+        return row
+
+    def test_repair_matches_a_b_c_d_after_the_poll_has_stopped(self):
+        text, enqueue, card, remove, _ = self.pasted_sample()
+        wrapped = card["attachment"]["prompt"]
+        before = {}
+        examples = (
+            ("repair-a", "delivered", text, wrapped),
+            ("repair-b-one-lf", "queued", text + "\n", wrapped),
+            ("repair-b-two-lf", "delivered", text + "\n\n", wrapped.replace(text, text + "\n")),
+            ("repair-c", "delivered", text + "\n", text),
+            ("repair-c-folded", "delivered", text, "  " + text.replace("\n", " ") + "  "),
+            ("repair-d", "interrupted", text, text),
+            ("repair-user-literal-tags", "delivered", wrapped, wrapped),
+        )
+        for ident, attempt, receipt, body in examples:
+            events = ({**enqueue, "content": body}, {**remove, "content": body},
+                      {**card, "attachment": {**card["attachment"], "prompt": body}})
+            before[ident] = self.repair_sample(ident, receipt, attempt, events)
+        feed = send_feed.feed(self.home, "0")
+        expected = [f"{ident} unconfirmed -> delivered" for ident in before]
+        self.assertEqual(self.repair("--dry-run").splitlines(), expected)
+        self.assertEqual({ident: fleet_recall.load(self.home, ident) for ident in before}, before)
+        self.assertEqual(send_feed.feed(self.home, "0"), feed)
+        self.assertEqual(self.repair("--apply").splitlines(), expected)
+        for ident, row in before.items():
+            landed = fleet_recall.load(self.home, ident)
+            self.assertEqual(landed["status"], "delivered")
+            self.assertEqual(landed["attempts"], row["attempts"])
+        self.assertEqual(self.repair("--apply"), "")
+
+    def test_repair_rejects_incomplete_ambiguous_or_claimed_evidence(self):
+        text, enqueue, card, remove, _ = self.pasted_sample()
+        ordered = (enqueue, remove, card)
+        wrapped = card["attachment"]["prompt"]
+        prefix = text.splitlines()[0]
+        before = {}
+        cases = (
+            ("two-extra-lf", text + "\n\n", ordered),
+            ("space", text + " ", ordered),
+            ("plain-prefix", prefix, ({**enqueue, "content": prefix}, {**remove, "content": prefix},
+             {**card, "attachment": {**card["attachment"], "prompt": text}})),
+            ("mismatched", text, (enqueue, {**remove, "content": wrapped.replace('id="ae1a">\n', 'id="ae2a">\n')}, card)),
+            ("nested", text, (enqueue, {**remove, "content": wrapped.replace(text, wrapped)}, card)),
+            ("outside", text, (enqueue, remove, {**card, "attachment": {**card["attachment"], "prompt": wrapped + "外"}})),
+            ("command", text, (enqueue, {**remove, "commandUuid": "different-command"}, card)),
+            ("delivery", text, (enqueue, {**remove, "deliveryId": "different-delivery"}, card)),
+            ("tool", text, (enqueue, remove, {**card, "attachment": {**card["attachment"], "origin": {"kind": "tool"}}})),
+            ("wrong-order", text, (enqueue, card, remove)),
+            ("missing-enqueue", text, (remove, card)),
+            ("wrong-enqueue", text, ({**enqueue, "content": "unrelated"}, remove, card)),
+            ("ambiguous", text, (*ordered, card)),
+            ("bookmark", text, ordered),
+            ("time", text, ordered),
+            ("changed-file", text, ordered),
+            ("claimed", text, ordered),
+        )
+        for label, receipt, events in cases:
+            ident = f"repair-no-{label}"
+            row = self.repair_sample(ident, receipt, "delivered", events)
+            mark = row["position"]
+            if label == "bookmark":
+                mark["offset"] = mark["next"]
+            elif label == "time":
+                row["at"] += 2
+            elif label == "changed-file":
+                changed = self.path.with_suffix(".new")
+                changed.write_bytes(self.path.read_bytes())
+                changed.replace(self.path)
+                self.assertNotEqual(self.path.stat().st_ino, mark["ino"])
+            elif label == "claimed":
+                card_offset = sum(map(len, self.path.read_bytes().splitlines(keepends=True)[:2]))
+                fleet_recall.save(self.home, dict(row, id="other-receipt", status="delivered", stage="delivered",
+                                                target="old-seat", confirmTake=[mark["dev"], mark["ino"],
+                                                                               card_offset, "old-paste-hash"]))
+            fleet_recall.save(self.home, row)
+            before[ident] = row
+        self.assertEqual(self.repair("--dry-run"), "")
+        self.assertEqual(self.repair("--apply"), "")
+        self.assertEqual({ident: fleet_recall.load(self.home, ident) for ident in before}, before)
+
     def test_repair_previews_then_applies_one_take_and_is_idempotent(self):
         first = self.submit("repair-first", "占位句09", "queued")
         second = self.submit("repair-second", first["text"], "queued")
@@ -583,8 +808,8 @@ class SendConfirmationTests(unittest.TestCase):
         self.assertEqual(self.confirm(early["id"], 5212), "unconfirmed")
         self.assertEqual(self.confirm(moved["id"], watch + 1), "unconfirmed")
         self.path = original
-        # An idle attempt stays excluded even with a full matching pair.
-        self.append_claude_queue(idle["text"])
+        # An unconfirmed idle user turn alone cannot prove an absorbed queue take.
+        self.append(self.user(idle["text"]))
         self.append(self.user(early["text"]))
         self.append(self.user(moved["text"]))
         before = {row["id"]: fleet_recall.load(self.home, row["id"]) for row in (idle, early, moved)}

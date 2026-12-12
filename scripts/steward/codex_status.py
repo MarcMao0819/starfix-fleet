@@ -1,4 +1,4 @@
-"""Read the tabbed Codex /status overlay on the live end of a terminal screen."""
+"""Read the native inline and tabbed Codex /status displays."""
 import re
 import sys
 import time
@@ -6,14 +6,21 @@ from pathlib import Path
 
 HEADER = re.compile(r"^\s*>_ Session status\s+v\d+\.\d+\.\d+\s*$", re.M)
 TABS = re.compile(r"^\s*Overview +Configuration +Session\s*$", re.M)
-FOOTER = "←/→ tabs · ↑/↓/j/k select · c copy all · esc close"
+FOOTER = re.compile(r"←/→ tabs · ↑/↓/j/k select · c copy all(?: · u usage settings)? · esc close")
 SESSION_ID = r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}"
+
+
+def plain(screen):
+    """The pane text without the terminal's own escape sequences (links, colours, charsets)."""
+    text = re.sub(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)', '', screen or '')
+    text = re.sub(r'\x1b\[[0-9;:?]*[ -/]*[@-~]', '', text)
+    return re.sub(r'\x1b[()][0-9A-Za-z]', '', text)
 
 
 def panel(screen):
     """The active tab and its unique Session field, or no live panel."""
-    text = re.sub(r"\x1b\[[\d;:]*m", "", screen).rstrip()
-    if not text or text.splitlines()[-1].strip() != FOOTER:
+    text = plain(screen).rstrip()
+    if not text or not FOOTER.fullmatch(text.splitlines()[-1].strip()):
         return "", ""
     headers = list(HEADER.finditer(text))
     if not headers:
@@ -39,9 +46,47 @@ def panel(screen):
             return "session", sid.lower()
     elif {"Directory", "Permissions"} <= fields.keys():
         return "configuration", ""
-    elif "Model" in fields and ("Token usage" in fields or "Limits" in fields):
+    elif "Model" in fields and {"Token usage", "Limits", "Context window"}.intersection(fields):
         return "overview", ""
     return "", ""
+
+
+def clipped_inline_session(screen):
+    """A signed-in inline /status response whose title scrolled above a short pane.
+
+    The caller just submitted /status. Require the consecutive native account fields,
+    including faint labels and the reset to normal text at the session value.
+    """
+    if "Session:" not in screen:
+        return ""
+    rows = screen.splitlines()
+    text = plain(screen).splitlines()
+    prompts = [i for i, line in enumerate(text) if re.match(r"^›(?: |$)", line)]
+    if not prompts:
+        return ""
+    start = prompts[-2] + 1 if len(prompts) > 1 else 0
+    body = text[start:prompts[-1]]
+    session_rows = [i for i, line in enumerate(body) if line.lstrip().startswith("Session:")]
+    if len(session_rows) != 1:
+        return ""
+    if any(">_ " in line for line in body[session_rows[0] + 1:]):
+        return ""
+    labels = ["Model", "Model provider", "Directory", "Permissions", "Agents.md", "Account",
+              "Collaboration mode", "Session"]
+    fields = []
+    for line in rows[start:prompts[-1]]:
+        match = re.fullmatch(r"(?:\x1b\[2m)?  ([A-Za-z. ]+): +\x1b\[0m(.+)", line)
+        if not match or match[1] == "Model":
+            fields = []
+        if not match:
+            continue
+        name, value = match.groups()
+        if name not in ("ChatGPT workspace", "Thread name"):
+            fields.append(name)
+        if (name == "Session" and fields == labels
+                and line.startswith("\x1b[2m") and re.fullmatch(SESSION_ID, value.strip())):
+            return value.strip().lower()
+    return ""
 
 
 def wait_session(target, argv):
@@ -62,7 +107,9 @@ def wait_session(target, argv):
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "wait-session":
+    if sys.argv[1] == "clipped-inline":
+        print(clipped_inline_session(sys.stdin.read()))
+    elif sys.argv[1] == "wait-session":
         print(wait_session(sys.argv[2], sys.argv[3:]))
     else:
         print(" ".join(filter(None, panel(sys.stdin.read()))))

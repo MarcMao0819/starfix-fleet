@@ -10,6 +10,7 @@
     name_unprintable:['成员名不能包含换行或不可打印字符。','Member name cannot contain line breaks or non-printable characters.'],
     duplicate_name:['名单里已有同名成员，请换一个成员名。','A member with this name already exists. Choose another name.'],
     invalid_parent:['请选择符合角色要求的上级。','Choose an eligible parent for this role.'],
+    allowance_unavailable:['本档额度不足或账本不可用，请核对本期额度。','Check the allowance and current ledger for this profile.'],
     invalid_model:['这个厂商不支持所选模型。','Choose a model supported by this vendor.'],
     invalid_effort:['这个模型不支持所选推理档。','Choose an effort supported by this model.'],
     invalid_cwd:['请重新选择一个现有文件夹。','Choose an existing folder again.'],
@@ -72,10 +73,11 @@
     vendor:['请选择可用的厂商。','Choose an available vendor.'],
     model:['这个厂商不支持所选模型。','Choose a model supported by this vendor.'],
     effort:['这个模型不支持所选推理档。','Choose an effort supported by this model.'],
+    profile:['请选择可用的 OpenCode 档。','Choose an available OpenCode profile.'],
     seat:['请选择该厂商支持的座位。','Choose a seat supported by this vendor.'],
     cwd:['请重新选择一个现有文件夹。','Choose an existing folder again.'],
   };
-  const formFields = ['name','role','captain','vendor','model','effort','seat','cwd'];
+  const formFields = ['name','role','captain','vendor','model','effort','profile','seat','cwd'];
   const message = (reason,lang,field) => {
     const idx = lang === 'en' ? 1 : 0;
     if (reason === 'invalid_field' && field && Object.hasOwn(fieldCopy,field)) return fieldCopy[field][idx];
@@ -152,7 +154,10 @@
     if (!adapter) {
       errors.push({field:'vendor', code:'invalid_field'});
     } else {
-      const selected = adapter.models.find(m=>m.id===(model || 'default'));
+      const profile=adapter.profiles?.find(p=>p.id===form.profile);
+      if (form.profile && !profile) errors.push({field:'profile',code:'invalid_field'});
+      const models=profile ? [{id:profile.model,efforts:[]}] : adapter.models;
+      const selected = models.find(m=>m.id===(model || 'default'));
       if (model && !selected) errors.push({field:'model', code:'invalid_model'});
       if (effort && !selected?.efforts.includes(effort)) errors.push({field:'effort', code:'invalid_effort'});
       const allowedSeats = vendorSeats(adapter);
@@ -164,6 +169,7 @@
     if (model && model !== 'default') body.model = model;
     if (effort) body.effort = effort;
     const allowedSeats = vendorSeats(adapter);
+    if (form.profile) body.profile=form.profile;
     if (seat) body.seat = seat;
     else if (allowedSeats.length) body.seat = defaultSeat(adapter);
     if (cwd) body.cwd = cwd;

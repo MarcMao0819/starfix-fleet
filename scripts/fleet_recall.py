@@ -545,7 +545,10 @@ def pending_for(home, target, recipient=None, backend=None):
             continue
         if status in ("deferred", "submitting"):
             status = "queued"
-        items.append({"id": ident, "text": text, "status": status})
+        item = {"id": ident, "text": text, "status": status}
+        if row.get("at") is not None:
+            item["at"] = str(row["at"])
+        items.append(item)
     return items
 
 

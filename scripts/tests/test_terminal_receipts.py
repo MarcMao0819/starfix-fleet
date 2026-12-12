@@ -239,7 +239,8 @@ class TerminalReceipts(unittest.TestCase):
             self.assertEqual(self.recall(ident)[:2], (1, f"FAILED {ident} 对方没收到这句"))
             self.assertEqual(ledger.load(self.home, "later-" + cli)["status"], "queued")
             self.assertEqual(self.state()["keys"], [])
-            self.assertIn(dict(id=ident, text=text, status="failed"), ledger.pending_for(self.home, "test"))
+            self.assertIn(dict(id=ident, text=text, status="failed", at=str(ledger.load(self.home, ident)["at"])),
+                          ledger.pending_for(self.home, "test"))
             events = ledger.send_feed.feed(self.home, "0")["events"]
             self.assertEqual([(e["id"], e["status"], e["to"]) for e in events if e["id"] == ident],
                              [(ident, "failed", "test")])

@@ -173,7 +173,7 @@ class CodexClearProofTests(UniversalStewardCase):
         self.sent.clear()
         self.clock.advance(10)
         steward.tick()
-        self.assertEqual([s[2] for s in self.sent], ['/new', '/status'])
+        self.assertEqual([s[2] for s in self.sent], ['/new'])
         self.assertEqual(steward.load_state(key)['phase'], 'READY')
 
     def kicks(self):
@@ -209,6 +209,10 @@ class CodexClearProofTests(UniversalStewardCase):
         steward = self.build_crew(deliver=deliver)
         self.ready(steward)
         self.cleared(steward)
+        self.screens['crew'] = codex_welcome()
+        self.clock.advance(10)
+        steward.tick()
+        self.assertEqual([s[2] for s in self.sent], ['/new', '/status'])
         # The new rollout can already exist before the first user input.
         new_record = self.codex_rollout(self.new_sid)
         new_record.write_text('{"type":"session_meta","payload":{"id":"%s"}}\n' % self.new_sid)
@@ -948,6 +952,92 @@ class CodexClearProofTests(UniversalStewardCase):
         steward.tick()
         self.assertEqual(len(self.kicks()), 1)
         self.assertEqual(steward.load_state('crew')['phase'], 'KICKED')
+
+    def test_signed_in_picker_and_status_deliver_one_first_sentence(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/fixtures'))
+        from codex_screens import account_screen
+        from steward import codex_status
+        for version in ('0.171.0', '0.175.0'):
+            with self.subTest(version=version):
+                self.setUp()
+                def deliver(root, key, row, vendor, text, **kw):
+                    if text == '/status':
+                        if version == '0.171.0':
+                            self.screens[key] = account_screen(version, 'inline', self.new_sid)
+                            sid = codex_status.clipped_inline_session(self.screens[key])
+                        else:
+                            sid = codex_status.panel(account_screen(version, 'session', self.new_sid))[1]
+                            self.screens[key] = account_screen(version, 'closed')
+                        self.assertEqual(sid, self.new_sid)
+                        row['_status_panel_session'] = sid
+                    return self.fake_deliver(root, key, row, vendor, text, **kw)
+
+                steward = self.build_crew(deliver=deliver)
+                self.ready(steward)
+                self.cleared(steward)
+                if version == '0.171.0':
+                    self.screens['crew'] = account_screen(version, 'picker')
+                    self.assertEqual(clear_proof.status_shape(self.screens['crew']),
+                                     dict(header=True, session_lines=0, labels=[]))
+                    for _ in range(2):
+                        self.clock.advance(1)
+                        steward.tick()
+                    self.assertEqual(len(self.enters()), 1)
+                    self.screens['crew'] = account_screen(version, 'pending-status')
+                    self.clock.advance(1)
+                    steward.tick()
+                    self.assertEqual([s[2] for s in self.sent], ['/new', '\r'])
+                    self.screens['crew'] = account_screen(version, 'idle-no-meter')
+                else:
+                    self.screens['crew'] = account_screen(version, 'overview')
+                    self.clock.advance(1)
+                    steward.tick()
+                    self.assertEqual([s[2] for s in self.sent], ['/new'])
+                    self.screens['crew'] = account_screen(version, 'startup')
+                self.clock.advance(10)
+                steward.tick()
+                self.assertEqual([s[2] for s in self.sent].count('/status'), 1)
+                self.assertFalse(self._card_sends())
+                self.clock.advance(1)
+                steward.tick()
+                cycle = steward.load_state('crew')['cycle']
+                self.assertEqual(cycle['clear_proof']['session'], self.new_sid)
+                self.land_new_rollout(steward, cycle['kick_marker'])
+                self.clock.advance(10)
+                steward.tick()
+                self.assertEqual(len(self._card_sends()), 1)
+                self.assertEqual(json.loads(self.table_path.read_text())['crew']['agent_session'], self.new_sid)
+
+    def test_foreign_writer_holds_the_wrapped_worktree_picker(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/fixtures'))
+        from codex_screens import account_screen
+        mate = dict(backend='tmux', session='mate', agent_session=self.new_sid)
+        steward = self.build_viewed({'mate': mate})
+        self.ready(steward)
+        self.cleared(steward)
+        self.records['crew'] = None
+        self.writers['crew'] = self.new_sid
+        self.screens['crew'] = account_screen('0.171.0', 'picker')
+        self.clock.advance(10)
+        steward.tick()
+        self.assertEqual([s[2] for s in self.sent], ['/new'])
+        self.assertTrue(self.log_lines('writer_belongs_to_another_member'))
+
+    def test_visible_session_and_unchanged_zero_footer_cannot_confirm_a_clear(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/fixtures'))
+        from codex_screens import account_screen
+        fresh = account_screen('0.171.0', 'fresh')
+        self.assertTrue(clear_proof.fresh_context_screen('codex', fresh))
+        inline = account_screen('0.171.0', 'inline', self.old_sid)
+        self.assertFalse(clear_proof.fresh_context_screen('codex', inline[:inline.index('›')] + fresh))
+        steward = self.build_crew()
+        self.ready(steward)
+        self.screens['crew'] = fresh
+        self.cleared(steward)
+        self.clock.advance(10)
+        steward.tick()
+        self.assertEqual([s[2] for s in self.sent], ['/new', '/status'])
+        self.assertEqual(self._card_sends(), [])
 
 
 if __name__ == '__main__':

@@ -70,7 +70,7 @@ class UniversalStewardTests(UniversalStewardCase):
         self.scope['value'] = 'all'
         self.clock.advance(10)
         steward.tick()
-        self.assertEqual([s[2] for s in self.sent], ['/new', '/status'])
+        self.assertEqual([s[2] for s in self.sent], ['/new'])
         self.assertEqual(steward.load_state('crew')['phase'], 'READY')
         self.assertIsNotNone(steward.load_state('crew')['cycle'].get('clear_sent_at'))
 

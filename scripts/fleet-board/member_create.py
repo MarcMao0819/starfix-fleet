@@ -19,6 +19,7 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 from lib.codex_config import DISABLED_DESKTOP_TOOLS  # noqa: E402
 import vendor_label  # noqa: E402
+from lib import opencode_profiles
 
 ROLES = ("captain", "deputy", "crew")
 PROGRAMS = ("claude", "codex", "glm", "minimax", "cursor-agent", "agy", "opencode")
@@ -190,14 +191,17 @@ def model_catalog(vendor):
 
 def model_catalogs():
     """Read every catalog before the caller takes the roster lock."""
-    return {vendor: model_catalog(vendor) for vendor in programs()}
+    catalogs = {vendor: model_catalog(vendor) for vendor in programs()}
+    if os.access(opencode_profiles.executable(), os.X_OK):
+        catalogs.setdefault("opencode", (True, {"default": []}))
+    return catalogs
 
 
 def request_catalog(body):
     """Only a concrete OpenCode selection needs a catalog during submit."""
     if not isinstance(body, dict) or body.get("vendor") != "opencode":
         return None
-    if body.get("model") in (None, "", "default"):
+    if body.get("profile") or body.get("model") in (None, "", "default"):
         return None
     return model_catalog("opencode")
 
@@ -213,6 +217,8 @@ def options(rows, members, catalogs=None):
         if vendor == "claude":
             entry["seats"] = list(CLAUDE_SEATS)
             entry["default_seat"] = DEFAULT_CLAUDE_SEAT
+        elif vendor == "opencode" and os.access(opencode_profiles.executable(), os.X_OK):
+            entry["profiles"] = [dict(id=p, model=m) for p, m in opencode_profiles.MODELS.items()]
         elif vendor == "minimax":
             entry["default_model"] = MINIMAX_DEFAULT
         vendors.append(entry)
@@ -228,12 +234,12 @@ def _valid_name(name):
     return any(unicodedata.category(ch)[0] == "L" or unicodedata.category(ch) == "Nd" for ch in trimmed)
 
 
-FORM_FIELDS = ("name", "role", "captain", "vendor", "seat", "model", "effort", "cwd")
+FORM_FIELDS = ("name", "role", "captain", "vendor", "profile", "seat", "model", "effort", "cwd")
 
 
 def precheck(body, catalog=None):
     """Validate everything that does not need the roster. Runs outside locks."""
-    if body.keys() - {"request_id", "name", "role", "vendor", "seat", "model", "effort", "cwd", "brief", "captain"}:
+    if body.keys() - {"request_id", "name", "role", "vendor", "profile", "seat", "model", "effort", "cwd", "brief", "captain"}:
         raise Problem(400, "invalid_field")
     name = body.get("name")
     if not _valid_name(name):
@@ -244,7 +250,17 @@ def precheck(body, catalog=None):
     role, vendor = (body.get(k) for k in ("role", "vendor"))
     if role not in ROLES:
         raise Problem(400, "invalid_field", "role")
-    exe = programs((vendor,)).get(vendor)
+    profile = body.get("profile")
+    if profile is not None and (vendor != "opencode" or profile not in opencode_profiles.MODELS):
+        raise Problem(400, "invalid_field", "profile")
+    exe = programs((vendor,)).get(vendor) if not profile else opencode_profiles.executable()
+    if profile:
+        if not os.access(exe, os.X_OK):
+            raise Problem(400, "invalid_field", "profile")
+        if not name.strip().endswith("（" + profile + "）"):
+            name = name.strip() + "（" + profile + "）"
+        if not _valid_name(name):
+            raise Problem(400, "invalid_field", "name")
     if not exe:
         raise Problem(400, "invalid_field", "vendor")
     if vendor == "minimax" and "minimax" not in name.casefold():
@@ -263,7 +279,11 @@ def precheck(body, catalog=None):
     if vendor == "minimax":
         alias = model.casefold().removeprefix(MINIMAX_PROVIDER + "/").removeprefix("minimax-")
         model = MINIMAX_DEFAULT if model == "default" else MINIMAX_MODELS.get(alias, model)
-    if vendor != "opencode":
+    if profile:
+        allowed = opencode_profiles.MODELS[profile]
+        model = allowed if model == "default" else model
+        known, choices = True, {allowed: []}
+    elif vendor != "opencode":
         known, choices = True, models(vendor)
     elif model == "default":
         known, choices = True, {"default": []}
@@ -285,6 +305,8 @@ def precheck(body, catalog=None):
         argv = [sys.executable, str(SCRIPTS / "tmux/cursor-crew")]
         if cwd:
             argv.append(os.path.abspath(cwd))
+    elif profile:
+        argv = [str(SCRIPTS / "opencode/opencode"), "mini", "--standalone", "--profile", profile]
     elif vendor in ("opencode", "minimax"):
         argv = [exe, "mini", "--standalone"]
     else:
@@ -301,8 +323,18 @@ def precheck(body, catalog=None):
             argv.extend(["--effort", effort])
     if uses_codex:
         argv.extend(DISABLED_DESKTOP_TOOLS)
-    return dict(name=name, role=role, vendor=vendor, seat=seat, captain=body.get("captain"),
+    return dict(name=name, role=role, vendor=vendor, profile=profile, seat=seat, captain=body.get("captain"),
                 model=model, effort=effort, cwd=cwd, brief=body.get("brief"), command=shlex.join(argv))
+
+
+def check_allowance(profile, fleet):
+    if profile:
+        import sqlite3
+        from usage.api_seats import check
+        try:
+            check(profile, fleet=fleet)
+        except (ValueError, OSError, KeyError, sqlite3.Error):
+            raise Problem(409, "allowance_unavailable", "profile") from None
 
 
 def check_parent(prepared, rows, members):
@@ -370,6 +402,8 @@ def create(path, body, command, key, update):
         parts = shlex.split(command)
         command = shlex.join([*parts[:2], resolved_cwd, *parts[2:]])
     args = [f"--command={command}", f"--name={name}", f"--role={role}", f"--brief={brief}"]
+    if body.get("profile"):
+        args.append("--profile=" + body["profile"])
     if body["vendor"] == "claude":
         args.append(f"--seat={body.get('seat') or DEFAULT_CLAUDE_SEAT}")
     if body.get("model") and body["model"] != "default":

@@ -11,6 +11,8 @@ if __package__:
 else:
     import codex_status
 
+plain = codex_status.plain
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 LABELS = {'claude': 'Claude', 'codex': 'Codex', 'glm': 'Codex', 'minimax': 'Codex',
           'agy': 'agy', 'cursor-agent': 'Cursor', 'cursor-crew': 'Cursor',
@@ -134,7 +136,9 @@ def reset_terminal(root, key, row, vendor, old_sid, *, deliver=deliver_to_member
     result = deliver(root, key, target, vendor, cmd, allow_queue=False)
     if target.get('_handoff_deferred'):
         row['_handoff_deferred'] = target['_handoff_deferred']
-    if result == 'DELIVERED' and label == 'Codex':
+    # tmux may still show startup or the worktree picker. Its next steward tick
+    # probes only after the bound terminal shows an idle composer.
+    if result == 'DELIVERED' and label == 'Codex' and backend != 'tmux':
         # The new rollout is lazy. A fresh /status frame can identify it before its first turn.
         proof = deliver(root, key, target, vendor, '/status', allow_queue=False)
         if target.get('_status_panel_session'):
@@ -158,8 +162,8 @@ def _opencode_box(screen):
         if re.fullmatch(r'\s*┃\s*/new\s*', draft):
             return 'DRAFT_PRESENT', '/new', None
         return 'BUSY', '', None
-    end = next((i for i in range(len(lines)-1, -1, -1)
-                if re.match(r'^\s*(?:┃\s+)?(?:Build|Plan)(?: auto)? · ', lines[i])), None)
+    footer_pattern = r'^\s*(?:┃\s+)?(?:\S+\s+esc interrupt · )?(?:Build|Plan)(?: auto)? · '
+    end = next((i for i in range(len(lines)-1, -1, -1) if re.match(footer_pattern, lines[i])), None)
     if end is None:
         return 'BUSY', '', None
     footer = [line.strip() for line in lines[end + 1:] if line.strip()]
@@ -247,13 +251,6 @@ CODEX_SESSION_LINE = (r'^\s*[│┃]?\s*Session:\s*(' + codex_status.SESSION_ID 
 # a custom provider draws a token line, a signed-in account draws account and limit lines.
 CODEX_CARD_LABELS = ('Model', 'Model provider', 'Directory', 'Permissions', 'Agents.md', 'Account',
                      'Collaboration mode', 'Server', 'Token usage', 'Context window')
-
-
-def plain(screen):
-    """The pane text without the terminal's own escape sequences (links, colours, charsets)."""
-    text = re.sub(r'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)', '', screen or '')
-    text = re.sub(r'\x1b\[[0-9;:?]*[ -/]*[@-~]', '', text)
-    return re.sub(r'\x1b[()][0-9A-Za-z]', '', text)
 
 
 def codex_card(screen):

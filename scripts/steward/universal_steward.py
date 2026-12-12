@@ -45,7 +45,7 @@ from steward._handoff_io import (
     resolve_threshold,
     session_id_of,
 )
-from steward import clear_proof, delivery_retry
+from steward import clear_proof, codex_status, delivery_retry
 from steward.handoff_terminal import reset_terminal, status_session
 from sessions import agents
 from sessions.handoff_target import binding, shares_terminal
@@ -1340,7 +1340,10 @@ class UniversalSteward:
         cyc['clear_attempt'] = self.now()
         if row.get('_handoff_sessions'):
             cyc['sessions_before'] = row['_handoff_sessions']
-        cyc['clear_before_ids'] = clear_proof.session_ids(self._target_screen(key, row, vendor))
+        before = self._target_screen(key, row, vendor)
+        cyc['clear_before_ids'] = clear_proof.session_ids(before)
+        if clear_proof.fresh_context_screen(vendor, before):
+            cyc['context_already_fresh'] = True
         cyc['old_record'] = str(path) if path else None
         cyc['old_record_size'] = clear_proof.record_size(path)
         attempts = cyc.setdefault('send_attempts', {}).setdefault('clear', [])
@@ -1409,25 +1412,28 @@ class UniversalSteward:
             self._hold(key, cyc, 'CLEAR_CONTRADICTED', 'old_record_grew', size=size, baseline=baseline)
             return False
         screen = self._target_screen(key, row, vendor)
-        self._accept_worktree_prompt(key, row, vendor, screen, st, cyc)
+        table = read_json(self.table_path) or {}
+        writer = row.get('_handoff_writer')
+        if writer and session_binding.session_owner(table, key, writer):
+            self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'writer_belongs_to_another_member', writer=writer[:8])
+            return False
+        if clear_proof.worktree_prompt(vendor, screen):
+            self._accept_worktree_prompt(key, row, vendor, st, cyc)
+            return False
         sid = status_session(vendor, screen)
         panel_sid = cyc.get('status_panel_session')
         if panel_sid:
-            # The sender closed the native status tab. Confirm that the same
-            # terminal is ready for input before using the id it displayed.
-            if (sid and sid != panel_sid) or clear_proof.composer_state(vendor, screen)[0] != 'IDLE':
+            # A closed status tab or a short inline card supplied this id.
+            # Reject a conflicting live display or an occupied composer.
+            visible_sid = sid or codex_status.clipped_inline_session(screen)
+            if (visible_sid and visible_sid != panel_sid) or clear_proof.composer_state(vendor, screen)[0] != 'IDLE':
                 self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'status_panel_changed')
                 return False
             sid = panel_sid
-        table = read_json(self.table_path) or {}
-        writer = row.get('_handoff_writer')
         if not sid:
-            if clear_proof.fresh_context_screen(vendor, screen):
+            if not cyc.get('context_already_fresh') and clear_proof.fresh_context_screen(vendor, screen):
                 if writer and old and writer.lower() == old.lower():
                     self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'writer_lock_is_old_session', writer=writer[:8])
-                    return False
-                if writer and session_binding.session_owner(table, key, writer):
-                    self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'writer_belongs_to_another_member', writer=writer[:8])
                     return False
                 cyc.update(empty_new=True, cleared_at=self.now(),
                            clear_proof={'source': 'fresh_context'})
@@ -1437,9 +1443,9 @@ class UniversalSteward:
                 self.log(key, 'CLEARED', old=old[:8], new='', proof='fresh_context')
                 self._do_kick(key, row, vendor, None, None, st, cyc, False)
                 return True
-            if (cyc.get('worktree_prompt_accepted') and not cyc.get('status_reprobed_at')
-                    and not clear_proof.worktree_prompt(vendor, screen)
-                    and clear_proof.composer_state(vendor, screen)[0] == 'IDLE'):
+            composer = clear_proof.composer_state(vendor, screen)[0]
+            if ((row.get('backend') == 'tmux' or cyc.get('worktree_prompt_accepted'))
+                    and not cyc.get('status_reprobed_at') and composer == 'IDLE'):
                 cyc['status_reprobed_at'] = self.now()
                 self.save_state(key, st)
                 target = dict(row, _handoff_old=old)
@@ -1448,7 +1454,7 @@ class UniversalSteward:
                     cyc['status_panel_session'] = target['_status_panel_session']
                 self.log(key, 'STATUS_REPROBED', result=probe)
             self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'no_status_session', screen_read=bool(screen),
-                       **clear_proof.status_shape(screen))
+                       composer=composer, **clear_proof.status_shape(screen))
             return False
         if old and sid.lower() == old.lower():
             self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'status_shows_old_session')
@@ -1462,8 +1468,8 @@ class UniversalSteward:
         if sid.lower() in cyc.get('clear_before_ids', ()):
             self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'session_quoted_in_old_screen', new=sid[:8])
             return False
-        if clear_proof.composer_state(vendor, screen)[0] == 'DRAFT_PRESENT':
-            self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'draft_present', new=sid[:8])
+        if clear_proof.composer_state(vendor, screen)[0] != 'IDLE':
+            self._hold(key, cyc, 'CLEAR_PROOF_HELD', 'composer_not_idle', new=sid[:8])
             return False
         cyc.update(empty_new=True, cleared_at=self.now(),
                    clear_proof={'session': sid, 'source': 'status_display'})
@@ -1474,15 +1480,13 @@ class UniversalSteward:
         self._do_kick(key, row, vendor, None, None, st, cyc, False)
         return True
 
-    def _accept_worktree_prompt(self, key, row, vendor, screen, st, cyc):
+    def _accept_worktree_prompt(self, key, row, vendor, st, cyc):
         """Press Enter once when Codex asks to keep the current git worktree.
 
         The key goes through the same delivery path as every other send. Charging
         the cycle before the send keeps a later pass from pressing again.
         """
         if cyc.get('worktree_prompt_accepted'):
-            return
-        if not clear_proof.worktree_prompt(vendor, screen):
             return
         cyc['worktree_prompt_accepted'] = self.now()
         self.save_state(key, st)

@@ -887,18 +887,18 @@ class RestoreTests(unittest.TestCase):
             self.assertFalse((home / "opened-tilde").exists())
 
     def test_prefixed_cursor_new_keeps_the_unset_prefix(self):
-        prefix = "unset ITERM_SESSION_ID TERM_SESSION_ID JINTA_LIVE_BEARER_TOKEN; export COLORTERM=truecolor FORCE_COLOR=1; "
+        prefix = "unset ITERM_SESSION_ID TERM_SESSION_ID SAMPLE_LIVE_BEARER_TOKEN; export COLORTERM=truecolor FORCE_COLOR=1; "
         with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
             home = Path(tmp).resolve()
             env = self._env(home)
-            env["JINTA_LIVE_BEARER_TOKEN"] = "canary-not-a-token"
+            env["SAMPLE_LIVE_BEARER_TOKEN"] = "canary-not-a-token"
             work = home / "cursor-new"
             work.mkdir()
             cursor = home / ".local/bin/cursor-crew"
             cursor.parent.mkdir(parents=True)
             marker = home / "opened-cursor-new"
             cursor.write_text("#!/bin/sh\n"
-                              "if [ -n \"$JINTA_LIVE_BEARER_TOKEN\" ]; then printf leaked > " + shlex.quote(str(marker))
+                              "if [ -n \"$SAMPLE_LIVE_BEARER_TOKEN\" ]; then printf leaked > " + shlex.quote(str(marker))
                               + "; else printf clean > " + shlex.quote(str(marker)) + "; fi\n"
                               "printf '%s\\n' \"$0 $*\" >> " + shlex.quote(str(marker)) + "\n"
                               "sleep 120\n")

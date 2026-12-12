@@ -1,6 +1,41 @@
 {
   "entries": [
     {
+      "build": 2048,
+      "zh": [
+        "新建 OpenCode 成员时可以选五个档：Google Ultra、Gemini API、OpenAI API、两个 Claude API。每档型号固定、用自己的数据目录、不自动交接，跑的是单独装的 OpenCode 2.5.1，原来那份 OpenCode 和 MiniMax 那一路照旧。",
+        "四个 API 档的请求都经过本机的计费转发：钥匙只有转发程序读得到，舰员拿不到；每笔先按上限预留、回来按实际用量结账；花到九成告诉书记一次，到顶或下一笔会超就不再发；账本坏了、没填额度也不发；只放行普通文字请求，生成图片、多候选、托管搜索这类贵功能一律拒。额度栏能看到五档余量。钥匙和额度要负责人自己放好、填好之后才能用。"
+      ],
+      "en": [
+        "New OpenCode members can now pick one of five profiles: Google Ultra, Gemini API, OpenAI API and two Claude API profiles. Each profile has a fixed model, its own data folder and no auto handoff, and runs a separately installed OpenCode 2.5.1; the existing OpenCode and MiniMax setup is unchanged.",
+        "Requests from the four API profiles go through a local metering gateway: only the gateway can read the keys, crew members cannot; each request reserves its maximum cost first and settles on actual usage; the secretary is told once at 90%, and nothing more is sent at the cap or when the next request would exceed it; a broken ledger or missing allowance also blocks sending; only plain text requests are allowed, while image output, multiple candidates and hosted search are refused. The quota line shows all five profiles. Keys and allowances must be put in place by the owner before use."
+      ]
+    },
+    {
+      "build": 2029,
+      "zh": [
+        "旧版 Codex（0.171）舰员到了交接线，管家清完会话后能接上新会话了：认得折成两行的「选工作树」提示框，只在第一项高亮时按一次回车；等舰员空闲再发「/status」；状态卡太长把标题挤出屏幕时，也能从这次的回话里读出新会话号。清会话前就显示零用量的，不再当成已经换了新会话。",
+        "新版 Codex（0.175）真实账号弹出的状态页也认得了：读出新会话号后按 Esc 关掉面板，核到输入框空了才投读卡那句。Codex 升到 0.175 不会再清完就接不上。"
+      ],
+      "en": [
+        "When a Codex 0.171 crew member reaches its handoff line, the steward now picks up the new session after clearing: it recognizes the worktree prompt even when it wraps onto two lines and presses Enter once, only while the first option is highlighted; it waits until the member is idle before sending \"/status\"; and when a long status card pushes the header off screen, it still reads the new session ID from that response. A zero-usage footer that was already showing before the clear no longer counts as proof of a new session.",
+        "The status page shown for real Codex 0.175 accounts is now recognized too: after reading the new session ID the steward closes the panel with Esc and only sends the read-the-handoff line once the input box is empty. Upgrading Codex to 0.175 no longer breaks the handoff."
+      ]
+    },
+    {
+      "build": 2025,
+      "zh": [
+        "发给 Claude 成员的长话、多行话，不再一直挂「排队中」或转「未确认」。Claude 收下这类话时会在正文外面包一层，有时还少一个末尾换行；现在先比原文，再认这一种严格的单层包装和这一个末尾换行，别的差别照旧不认，也不会把同一条收到记录认给两条话。",
+        "补结算工具 scripts/fleet-repair-claude-queue.py 现在也能补对方空闲时直接收下、或发送中途被打断的话；证据要求不变，默认只预览，加 --apply 才写。",
+        "对话页里还没结的「排队中」气泡带上发送时间，按时间排在该在的位置，不再挂到对方后来的回话下面；能唯一认出是哪一条时，直接在那条消息上标「排队中」。"
+      ],
+      "en": [
+        "Long or multi-line messages sent to Claude members no longer stay \"queued\" or turn \"unconfirmed\". Claude wraps such text in an extra layer when it takes it in, sometimes dropping one trailing newline. Starfix now compares the original text first, then accepts only that strict single wrapper and that one trailing newline; any other difference is still rejected, and one received record is never claimed by two messages.",
+        "The repair tool scripts/fleet-repair-claude-queue.py can now also settle messages that were taken in directly while the member was idle, or whose send was interrupted. The evidence rules are unchanged; it only previews by default, pass --apply to write.",
+        "Pending \"queued\" bubbles in the conversation now carry their send time and are placed in time order instead of under later replies; when the message can be matched uniquely, the \"queued\" mark is shown on that message itself."
+      ]
+    },
+    {
       "build": 2010,
       "zh": [
         "跟上新版 Codex 命令行（0.175）换了的输入框底栏：空闲舰员的空输入框不再被当成「有草稿」，话照常投进去；舰员忙时，投的话会按 Tab 排进它的队列，核到排上了才算送到。旧版 0.171 照旧能用。",

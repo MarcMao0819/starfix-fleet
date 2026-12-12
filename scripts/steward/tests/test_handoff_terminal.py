@@ -152,8 +152,9 @@ class BoundaryTests(unittest.TestCase):
                 send = Mock(side_effect=['DELIVERED', 'EMPTY_NEW'] if codex else ['DELIVERED'])
                 res = terminal.reset_terminal('/isolated', 'probe', {'backend': backend},
                                               provider, 'old', deliver=send)
-                self.assertEqual(res, 'EMPTY_NEW' if codex else 'DELIVERED')
-                expected = ['/new', '/status'] if codex else ['/new' if provider=='opencode' else '/clear']
+                immediate_probe = codex and backend == 'iterm'
+                self.assertEqual(res, 'EMPTY_NEW' if immediate_probe else 'DELIVERED')
+                expected = ['/new', '/status'] if immediate_probe else ['/new' if codex or provider == 'opencode' else '/clear']
                 self.assertEqual([call.args[4] for call in send.call_args_list], expected)
                 self.assertTrue(all(not call.kwargs['allow_queue'] for call in send.call_args_list))
                 send = Mock(return_value='DRAFT')

@@ -100,6 +100,8 @@ SCRIPT_FILES=(
   lib/codex_config.py
   lib/claude_composer.py
   lib/kill_audit.py
+  lib/opencode_profiles.py
+  opencode/opencode
   lib/member_ready.py
   lib/member_rules.py
   lib/dispatch.sh
@@ -136,6 +138,10 @@ SCRIPT_FILES=(
   send-to-tmux.sh
   usage/codex-profiles.awk
   usage/config.py
+  usage/api_ledger.py
+  usage/api_meter.py
+  usage/api_proxy.py
+  usage/api_seats.py
   usage/quota.py
   usage/tokens.py
   steward/_fleet_paths.py
@@ -239,6 +245,7 @@ mkdir -p "$RES_DIR/scripts/fleet-board/demo"
 cp -R "$ROOT/scripts/fleet-board/demo/." "$RES_DIR/scripts/fleet-board/demo/"
 cp "$MAC_DIR/scripts/install-app.sh" "$RES_DIR/scripts/install-app.sh"
 chmod +x "$RES_DIR/scripts/tmux/fleet-tmux.sh" \
+  "$RES_DIR/scripts/opencode/opencode" \
   "$RES_DIR/scripts/composer-state.py" \
   "$RES_DIR/scripts/send-to-session.sh" \
   "$RES_DIR/scripts/send-to-tmux.sh" \

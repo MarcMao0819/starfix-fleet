@@ -152,6 +152,20 @@ test('对话页直投成员仍是占位，核对同一句后拿掉占位，重�
   assert.equal(el.all((node) => node.dataset.messageId === 'turn-direct').length, 1);
 });
 
+test('带时间的聊天室排队回执仍由投递号识别，只显示对话里的原生回显', () => {
+  const el = transcript();
+  const rows = () => el.all(node => node.tag === 'article');
+  const pending = [{ id: 'say-float', text: HEADED, status: 'queued', at: '1700000000123000000' }];
+  syncPending(el, pending, 'zh');
+  assert.equal(rows().length, 0);
+  appendMessages(el, [{ id: 'turn-room', role: 'user', type: 'text', text: HEADED, time: 1700000000124 }]);
+  syncPending(el, pending, 'zh', [
+    { deliveryId: 'say-float', text: '只回复收到', deliveryStatus: 'queued', at: pending[0].at },
+  ]);
+  assert.deepEqual(rows().map(row => row.dataset.messageId), ['turn-room']);
+  assert.equal(el.all(node => node.className === 'chat-queued').length, 0);
+});
+
 test('人为造的聊天室未核对项点重发走聊天室，不发直投', () => {
   const { direct, roomRetries } = armResend();
   const document = { createElement: (tag) => new Node(document, tag) };

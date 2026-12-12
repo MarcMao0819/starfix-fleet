@@ -2073,12 +2073,29 @@ class QueueStatCacheTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+    def test_member_pending_projection_keeps_nanoseconds_and_legacy_rows(self):
+        import fleet_recall
+        from sessions.member_transcript import MemberTranscript
+
+        target = {"backend": "tmux", "session": "pilot"}
+        row = {"id": "legacy", "backend": "tmux", "target": "pilot", "cli": "claude",
+               "socket": self.private_socket, "text": "旧消息", "status": "queued"}
+        fleet_recall.save(self.home, row)
+        fleet_recall.save(self.home, dict(row, id="dated", text="带时间的消息", at=1_700_000_000_123_456_789))
+
+        service = MemberTranscript({"root": self.home})
+        self.assertEqual(service.pending_lines("pilot", target), [
+            {"id": "legacy", "text": "旧消息", "status": "queued"},
+            {"id": "dated", "text": "带时间的消息", "status": "queued", "at": "1700000000123456789"},
+        ])
+
     def test_unchanged_queue_files_are_not_reopened_and_caller_mutations_stay_isolated(self):
         import builtins
         import fleet_recall
+        stamp = 1_700_000_000_123_456_789
         fleet_recall.save(self.home, {
             "id": "q-1", "backend": "tmux", "target": "pilot", "cli": "claude",
-            "socket": self.private_socket, "text": "排队第一句", "at": 100, "status": "queued",
+            "socket": self.private_socket, "text": "排队第一句", "at": stamp, "status": "queued",
         })
         fleet_recall.save(self.home, {
             "id": "d-1", "backend": "iterm", "target": "ABCDEF01-rest",
@@ -2103,7 +2120,7 @@ class QueueStatCacheTests(unittest.TestCase):
                 self.assertEqual([r["id"] for r in fleet_recall.queued_rows(self.home, "pilot")], ["q-1"])
                 self.assertEqual([r["id"] for r in fleet_recall.delivered_rows(self.home, "abcdef01")], ["d-1"])
                 self.assertEqual(fleet_recall.pending_for(self.home, "pilot", backend="tmux"),
-                                 [{"id": "q-1", "text": "排队第一句", "status": "queued"}])
+                                 [{"id": "q-1", "text": "排队第一句", "status": "queued", "at": str(stamp)}])
                 self.assertEqual(fleet_recall.load(self.home, "q-1")["status"], "queued")
 
         # In-place external overwrite and deletion are immediately reflected without stale cache.

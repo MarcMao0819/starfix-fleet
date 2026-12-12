@@ -136,6 +136,12 @@ async def screen():
         )
         self.assertEqual(sender.stdout, "opencode IDLE\n")
 
+    def test_opencode_mini_busy_footer_with_interrupt(self):
+        screen = (FIXTURES / "opencode-mini-working.txt").read_text()
+        self.assertEqual(opencode_box(screen), ("WORKING", ""))
+        self.screen.write_text("opencode\n" + screen)
+        self.command(["--tmux", "pilot"], 12, "BUSY working")
+
     def test_bundled_states_match_the_sender_parsers(self):
         claude_rule = "────────────────────────"
         agy_box = f"{claude_rule}\n> {{}}\n{claude_rule}\n  ? for shortcuts"

@@ -23,6 +23,14 @@ test('create projects only supported fields and validates dependent options', ()
   assert.throws(()=>M.createBody(options,{...form,captain:''}),/invalid_parent/);
   assert.deepEqual(M.createBody(options,{name:'Sample',role:'captain',vendor:'b'}),{name:'Sample',role:'captain',vendor:'b'});
 });
+test('OpenCode sends the selected profile and validates its fixed model', () => {
+  const form = {name:'Sample',role:'captain',vendor:'opencode',profile:'claude-api-1'};
+  const opts = {...options,vendors:[{id:'opencode',models:[{id:'default',efforts:[]}],
+    profiles:[{id:'claude-api-1',model:'anthropic/claude-opus-5-5'}]}]};
+  assert.deepEqual(M.createBody(opts,form),form);
+  assert.throws(()=>M.createBody(opts,{...form,model:'other/model'}),/invalid_model/);
+  assert.throws(()=>M.createBody(opts,{...form,profile:'unknown'}),/invalid_field/);
+});
 test('claude seat option defaults to default_seat, validates allowed seats, and is omitted for other vendors', () => {
   const seated = {
     roles: ['captain', 'deputy', 'crew'],
