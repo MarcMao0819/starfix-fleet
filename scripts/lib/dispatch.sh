@@ -1,6 +1,7 @@
 # One EXIT handler owns the four-column row, including shell and signal failures.
 begin_dispatch() {
   unset FLEET_CODEX_MARK FLEET_RECEIPT_CONTEXT FLEET_SUBMIT_AT_NS FLEET_SEND_PREPARED FLEET_SEND_BODY
+  unset cursor_room_text cursor_room_keyword
   dispatch_target="$1"
   dispatch_source="$2"
   dispatch_buffer=""
@@ -17,7 +18,7 @@ prepare_dispatch_submit() {
   local context="${FLEET_RECEIPT_CONTEXT:-}"
   case "$MSG" in /new|/clear|/status) context="" ;; esac
   if [ -n "${FLEET_SEND_BODY:-}" ] || [[ "$context" == *'"live":'* ]]; then
-    FLEET_SEND_PREPARED="$(printf '%s' "$MSG" | FLEET_RECEIPT_CONTEXT="$context" \
+    FLEET_SEND_PREPARED="$(printf '%s' "${cursor_room_text:-$MSG}" | FLEET_RECEIPT_CONTEXT="$context" \
       python3 -B "$COMPOSER_DIR/../fleet_recall.py" prepare-submission \
       "$dispatch_backend" "$dispatch_target" "${CLI:-}" "$dispatch_source" 2>/dev/null)" ||
       finish_send 1 unconfirmed UNCONFIRMED
@@ -46,7 +47,7 @@ end_dispatch() {
 
 write_minimal_unconfirmed_row() {
   # record() died before it could save. Keep the already-submitted line on disk.
-  printf '%s' "$MSG" | FLEET_MINIMAL_RECIPIENT="${dispatch_target:-}" python3 -B -c '
+  printf '%s' "${cursor_room_text:-$MSG}" | FLEET_MINIMAL_RECIPIENT="${dispatch_target:-}" python3 -B -c '
 import json, os, re, sys, time
 from pathlib import Path
 text = sys.stdin.read()
@@ -81,14 +82,14 @@ os.replace(tmp, path)
 
 write_dispatch_receipt() {
   local output
-  if output="$(printf '%s' "$MSG" | python3 -B "$COMPOSER_DIR/../fleet_recall.py" record \
+  if output="$(printf '%s' "${cursor_room_text:-$MSG}" | python3 -B "$COMPOSER_DIR/../fleet_recall.py" record \
       "$dispatch_backend" "$dispatch_target" "${CLI:-}" "$dispatch_source" "$@")"; then
     if [ -n "$output" ]; then
       printf '%s' "$output"
       return 0
     fi
   fi
-  if output="$(printf '%s' "$MSG" | python3 -B "$COMPOSER_DIR/../fleet_recall.py" record \
+  if output="$(printf '%s' "${cursor_room_text:-$MSG}" | python3 -B "$COMPOSER_DIR/../fleet_recall.py" record \
       "$dispatch_backend" "$dispatch_target" "${CLI:-}" "$dispatch_source" "$@")"; then
     if [ -n "$output" ]; then
       printf '%s' "$output"

@@ -22,7 +22,7 @@ struct RunningDemo {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
         proc.arguments = [script, "stop", "--all"]
-        var environment = ProcessInfo.processInfo.environment
+        var environment = FleetEnv.childEnvironment
         environment["FLEET_HOME"] = home.path
         environment["FLEET_SCRIPTS_DIR"] = scriptsDir
         environment["FLEET_TMUX"] = tmuxPath
@@ -67,7 +67,7 @@ enum DemoStarter {
             guard let port = DemoPorts.next(after: start, isFree: BoardServer.isLoopbackFree) else {
                 throw DemoError.message("没有空着的端口可以给演示看板。")
             }
-            var environment = ProcessInfo.processInfo.environment
+            var environment = FleetEnv.childEnvironment
             environment["FLEET_HOME"] = home.path
             environment["FLEET_SCRIPTS_DIR"] = scriptsDir
             environment["FLEET_TMUX"] = tmuxPath

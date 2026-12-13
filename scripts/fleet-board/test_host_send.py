@@ -600,10 +600,11 @@ class HostSendTests(unittest.TestCase):
         scripts = self.root / "app-scripts"
         scripts.mkdir()
         (scripts / "send-to-session.sh").write_text("echo DELIVERED\n", encoding="utf-8")
-        with patch.dict(os.environ, FLEET_SCRIPTS_DIR=str(scripts)), patch("subprocess.run") as run:
+        with patch.dict(os.environ, FLEET_SCRIPTS_DIR=str(scripts), FLEET_ROOM="1"), patch("subprocess.run") as run:
             run.return_value = subprocess.CompletedProcess([], 0, "DELIVERED\n", "")
             word, _ = host_send.deliver(self.root, row, text, "登记名")
         self.assertEqual(word, "DELIVERED")
+        self.assertNotIn("FLEET_ROOM", run.call_args.kwargs["env"])
         args = [str(part) for part in run.call_args.args[0]]
         self.assertTrue(any(part.endswith("send-to-session.sh") for part in args))
         self.assertIn("--verbatim", args)

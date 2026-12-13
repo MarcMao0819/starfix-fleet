@@ -188,6 +188,16 @@ def board_version(board):
     return value if type(value) is int else None
 
 
+def board_release(board):
+    build = board_version(board)
+    result = {"version": build}
+    if build is not None and "app_version" in board:
+        version = host_api().public_version(board["app_version"])
+        if version:
+            result["app_version"] = version
+    return result
+
+
 def load_peers(home):
     path = Path(home) / "peers.json"
     try:
@@ -441,7 +451,7 @@ def observe_board(path, port, inputs, publish, key, report_status):
         board = fetch(path, port, "/api/board")
         roster = [member_view(row) for row in board.get("members", [])
                   if isinstance(row, dict) and isinstance(row.get("key"), str)]
-        snapshot = dict(members=roster, version=board_version(board))
+        snapshot = dict(members=roster, **board_release(board))
         if "delivery" in board:
             # Passed through as the host gave it; an older host without it stays without it.
             snapshot["delivery"] = board["delivery"]

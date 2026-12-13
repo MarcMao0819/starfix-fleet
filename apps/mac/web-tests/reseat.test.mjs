@@ -1,8 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import { runBrowserScript } from './browser-script.mjs';
 import {runInNewContext} from 'node:vm';
 import S from '../Sources/FleetApp/Resources/web/reseat.js';
 import rules from '../Sources/FleetApp/Resources/web/member-rules.js';
@@ -70,7 +69,7 @@ test('iTerm offers migration while a bound tmux member can switch seats', () => 
 test('every contract code, reason, recovery and request error has localized safe copy', () => {
   const expected = {
     OK:[], ALREADY:[], SKIP_BIG:[],
-    SKIP_BUSY:['background_task','turn_busy','draft','interactive','not_foreground','operation_in_progress','state_unknown'],
+    SKIP_BUSY:['background_task','scheduled_task','turn_busy','draft','interactive','not_foreground','operation_in_progress','state_unknown'],
     NOT_FOUND:['member_missing'], UNSUPPORTED:['binding_required','unsupported_backend','not_claude'],
     FAILED:['pro_unavailable','binding_changed','startup_failed','verification_failed','recovery_failed'],
   };
@@ -239,7 +238,6 @@ test('ReseatView marks explicit pending data attributes for unverified seats onl
   assert.equal(host.dataset.seatUnverified, undefined);
 });
 
-test('main-window info drawer orange dot tracks pending Claude seat notices in zh and en', () => {
-  const script = fileURLToPath(new URL('./seat-dot-browser.py', import.meta.url));
-  execFileSync('python3', [script], {timeout: 120000, stdio: 'inherit'}); // 非端口：毫秒
+test('main-window info drawer orange dot tracks pending Claude seat notices in zh and en', (t) => {
+  runBrowserScript(t, './seat-dot-browser.py');
 });

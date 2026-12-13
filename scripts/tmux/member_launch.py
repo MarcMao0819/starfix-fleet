@@ -3,6 +3,7 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
+import shutil
 import stat
 import sys
 from zoneinfo import ZoneInfo
@@ -11,6 +12,56 @@ if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tmux.launch_env import clean_environment
+
+CODEX_CHANGED = "FLEET_CODEX_TARGET_CHANGED"
+
+
+def codex_file(path):
+    """跟随入口到实际文件。路径拼写和调用名不参与文件身份比较。"""
+    info = os.stat(path)
+    if not stat.S_ISREG(info.st_mode) or not os.access(path, os.X_OK):
+        raise ValueError("无法核实可执行文件")
+    return {"dev": info.st_dev, "ino": info.st_ino, "ctime_ns": info.st_ctime_ns}
+
+
+def codex_search(name, path, cwd):
+    # 不折叠 .. 或解析链接，保留内核交给脚本的入口。
+    for part in path.split(os.pathsep):
+        entry = os.path.join(cwd, part, name)
+        if shutil.which(entry):
+            return entry
+    return None
+
+
+def codex_files_match(target, env=None):
+    """开窗前后核对入口所指的文件。窗内另用即将执行的环境复查裸名。"""
+    try:
+        for item in target.values():
+            name, entry = item["name"], item["entry"]
+            if codex_file(entry) != item["identity"]:
+                return False
+            if env is not None:
+                found = name if "/" in name else codex_search(name, env.get("PATH", os.defpath), os.getcwd())
+                if not found or codex_file(found) != item["identity"]:
+                    return False
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def codex_entry(program):
+    return program["name"] if "/" in program["name"] else program["entry"]
+
+
+def exec_codex(target, argv, env):
+    if Path(argv[0]).name != "codex" or "resume" not in argv[1:-1]:
+        raise ValueError
+    program = target["program"]
+    if not codex_files_match(target, env):
+        # 登录提示可能没有换行，保留一条独立的失败标记供恢复端读取。
+        sys.exit("\n" + CODEX_CHANGED)
+    # 直接执行原入口，脚本的 $0、解释器调用名和首行选项全部交给内核处理。
+    os.execve(codex_entry(program), [program["name"], *argv[1:]], env)
 
 
 def private_token(path):
@@ -113,7 +164,7 @@ def _read_private_config(path):
 
 
 def _lean_role(env):
-    """'crew' or 'captain' from the roster, or None when the role cannot be determined."""
+    """未经过恢复核准的启动才需要从名册读取原始角色。"""
     key = env.get("FLEET_MEMBER_KEY")
     home = env.get("FLEET_HOME")
     if not isinstance(key, str) or not key or not isinstance(home, str) or "\0" in home:
@@ -122,19 +173,14 @@ def _lean_role(env):
     if not isinstance(table, str) or "\0" in table:
         return None
     try:
-        from fleet_roster import LEADS, MemberError, read_table
+        from fleet_roster import MemberError, read_table
         rows, _ = read_table(Path(table))
     except (OSError, ValueError, TypeError, MemberError):
         return None
     row = rows.get(key) if isinstance(rows, dict) else None
     if not isinstance(row, dict):
         return None
-    role = row.get("role")
-    if role == "crew":
-        return "crew"
-    if role in LEADS:
-        return "captain"
-    return None
+    return row.get("role")
 
 
 def _has_exact_flag(argv, flag):
@@ -203,16 +249,16 @@ def _resolve_launcher(launcher):
     return acc
 
 
-def _lean_command(argv, env):
+def _lean_command(argv, env, restore_role):
     """Prefix a checked launcher when this member's switch is on; otherwise return argv unchanged."""
     try:
-        return _lean_command_for(argv, env)
+        return _lean_command_for(argv, env, restore_role)
     except Exception:
         _log_lean(env, "lean-error")
         return argv
 
 
-def _lean_command_for(argv, env):
+def _lean_command_for(argv, env, restore_role):
     home = env.get("FLEET_HOME")
     if not isinstance(home, str) or not home or "\0" in home:
         return argv
@@ -239,8 +285,11 @@ def _lean_command_for(argv, env):
         return argv
     if config.get("crew") is not True and config.get("captain") is not True:
         return argv
-    role = _lean_role(env)
-    if role is None or config.get(role) is not True:
+    from fleet_roster import LEADS
+    role = _lean_role(env) if restore_role is None else restore_role
+    if role in LEADS:
+        role = "captain"
+    if role not in ("crew", "captain") or config.get(role) is not True:
         return argv
     resolved = _resolve_launcher(launcher)
     if not resolved.startswith("/"):
@@ -253,7 +302,7 @@ def _lean_command_for(argv, env):
     return [resolved, role, *argv[1:]]
 
 
-def main(seat, argv, *, iterm=False, fresh=False):
+def main(seat, argv, *, iterm=False, fresh=False, restore_role=None, codex_target=None):
     if seat in ("main", "pro", "codex"):
         vendor = "codex" if seat == "codex" else "claude"
         if fresh:
@@ -268,6 +317,9 @@ def main(seat, argv, *, iterm=False, fresh=False):
     else:
         vendor = ""
     env = clean_environment()
+    if vendor == "codex" and not fresh:
+        from lib.codex_config import refresh_desktop_tools
+        argv = refresh_desktop_tools(argv, Path.home() / ".codex", Path.cwd())
     if iterm:
         for name in ("ITERM_SESSION_ID", "TERM_SESSION_ID"):
             if name in os.environ:
@@ -287,8 +339,12 @@ def main(seat, argv, *, iterm=False, fresh=False):
         except (ValueError, OSError):
             sys.exit("读不到座位凭据：~/.claude-pro-token")
         env.update(CC_SEAT="pro", CLAUDE_CODE_OAUTH_TOKEN=token)
+    if codex_target is not None:
+        if vendor != "codex":
+            raise ValueError
+        return exec_codex(codex_target, argv, env)
     if vendor == "claude":
-        chosen = _lean_command(argv, env)
+        chosen = _lean_command(argv, env, restore_role)
         if chosen is not argv:
             try:
                 os.execvpe(chosen[0], chosen, env)
@@ -316,6 +372,14 @@ if __name__ == "__main__":
             main(plan["seat"], plan["argv"], iterm=True)
         elif sys.argv[1] == "--new":
             main(sys.argv[2], sys.argv[3:], fresh=True)
+        elif sys.argv[1] == "--restore-role":
+            main(sys.argv[3], sys.argv[4:], restore_role=sys.argv[2])
+        elif sys.argv[1] == "--restore-codex":
+            target = json.loads(sys.argv[2])
+            if sys.argv[3] == "--raw":
+                exec_codex(target, sys.argv[4:], os.environ)
+            else:
+                main(sys.argv[3], sys.argv[4:], codex_target=target)
         else:
             main(sys.argv[1], sys.argv[2:])
     except (IndexError, ValueError, OSError):

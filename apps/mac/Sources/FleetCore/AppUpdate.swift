@@ -10,6 +10,17 @@ public enum UpdateVersion {
         return value
     }
 
+    /// 对外版本只供显示。旧清单或无效的版本字段仍按构建号处理。
+    public static func publicVersion(_ text: String?) -> String? {
+        guard let text, text.range(of: #"\A[0-9]+\.[0-9]+\.[0-9]+\z"#, options: .regularExpression) != nil else { return nil }
+        return text
+    }
+
+    public static func display(_ version: String?, build: Int, language: String) -> String {
+        guard let version = publicVersion(version) else { return String(build) }
+        return language == "en" ? "\(version) (\(build))" : "\(version)（\(build)）"
+    }
+
     /// 只认发布编号比本机大。一样或更小都不是新版本。
     public static func isNewer(remote: Int, local: Int) -> Bool {
         remote > local
@@ -49,13 +60,15 @@ public enum UpdateAddress {
 
 public struct RemoteRelease: Equatable, Sendable {
     public var build: Int
+    public var version: String?
     public var commit: String
     public var builtAt: String
     public var zipName: String
     public var checksum: String
     public var diskName: String
 
-    public init(build: Int, commit: String, builtAt: String, zipName: String, checksum: String, diskName: String) {
+    public init(build: Int, commit: String, builtAt: String, zipName: String, checksum: String, diskName: String, version: String? = nil) {
+        self.version = UpdateVersion.publicVersion(version)
         self.build = build
         self.commit = commit
         self.builtAt = builtAt
@@ -108,7 +121,8 @@ public enum ReleaseManifest {
             builtAt: builtAt,
             zipName: zipName,
             checksum: checksum,
-            diskName: diskName
+            diskName: diskName,
+            version: object["version"] as? String
         ))
     }
 
@@ -219,8 +233,12 @@ public enum UpdateSnooze {
 }
 
 public enum UpdateCopy {
-    public static func menuTitle(language: String, availableBuild: Int? = nil) -> String {
+    public static func menuTitle(language: String, availableBuild: Int? = nil, version: String? = nil) -> String {
         if let build = availableBuild {
+            if let version {
+                let label = UpdateVersion.display(version, build: build, language: language)
+                return (language == "en" ? "Update available " : "有新版本 ") + label + "…"
+            }
             return language == "en" ? "Update available (\(build))…" : "有新版本（\(build)）…"
         }
         return language == "en" ? "Check for Updates…" : "检查更新…"
@@ -240,18 +258,23 @@ public enum UpdateCopy {
         return "\(day) \(clock)"
     }
 
-    public static func available(language: String, builtAt: String, mark: String) -> (title: String, detail: String, build: String, confirm: String, dismiss: String) {
+    public static func available(language: String, builtAt: String, mark: String, versionLabel: String? = nil) -> (title: String, detail: String, build: String, confirm: String, dismiss: String) {
         let date = displayTime(builtAt)
         let en = language == "en"
-        let version = date.isEmpty ? "" : (en ? "Released " + date + ". " : "发布于" + date + "。")
-        return (en ? "Update available" : "有可用更新",
-                version + (en ? "Starfix will quit and reopen after updating." : "更新时 Starfix 会退出，完成后自动打开。"),
-                mark.isEmpty ? "" : (en ? "Build " : "构建号 ") + mark,
+        let published = date.isEmpty ? "" : (en ? "Released " + date + ". " : "发布于" + date + "。")
+        var title = en ? "Update available" : "有可用更新"
+        if let versionLabel { title += " " + versionLabel }
+        return (title,
+                published + (en ? "Starfix will quit and reopen after updating." : "更新时 Starfix 会退出，完成后自动打开。"),
+                mark.isEmpty ? "" : (en ? "Revision " : "提交号 ") + mark,
                 en ? "Update" : "更新", en ? "Later" : "以后再说")
     }
 
-    public static func upToDate(language: String) -> String {
-        language == "en" ? "This is already the latest version." : "已经是最新版。"
+    public static func upToDate(language: String, current: String? = nil) -> String {
+        if let current {
+            return language == "en" ? "Starfix \(current) is up to date." : "Starfix \(current) 已经是最新版。"
+        }
+        return language == "en" ? "This is already the latest version." : "已经是最新版。"
     }
 
     public static func unreachable(language: String) -> String {

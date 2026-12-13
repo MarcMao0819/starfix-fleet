@@ -1,8 +1,9 @@
 """Real capture-pane -e frames. Omit rotating tips and supply disposable session IDs.
 
-Both standalone binaries ran in private tmux sessions. A loopback Responses provider
-held a turn open. The newer installation had one malformed fixture skill to show
-the warning footer. Newlines, SGR sequences and input/queue/status rows are preserved.
+The older binaries used a loopback Responses provider. The signed-in 0.177.3
+capture used an 80x24 private tmux pane in a disposable repository, with a
+foreground sleep for the working turn. Paths, account and usage values, links,
+model names and clock times are scrubbed.
 """
 import json
 from pathlib import Path

@@ -24,6 +24,16 @@ test('member click opens chat and ignores a row with no key', () => {
   assert.equal(session.snapshot().showChat, false);
 });
 
+test('a saved supplement without a lead is complete and has no delivery claim', () => {
+  const session = createSession();
+  session.open('crew-a', '舰员甲');
+  session.compose('先核第一批', 'saved');
+  const outcome = session.result('saved', 'answer-saved');
+  assert.equal(outcome.status, 'answer-saved');
+  assert.equal(outcome.restore, '');
+  assert.equal(outcome.note, '未找到直属舰长，答复仅保存在 Fleet');
+});
+
 test('transcript address stays on the local board and carries one cursor', () => {
   const tail = transcriptUrl(board, 'crew-a');
   assert.equal(tail, 'http://127.0.0.1:8793/api/transcript?member=crew-a');
@@ -388,6 +398,39 @@ test('a full read-only store cannot displace more recent in-memory claims', () =
   assert.equal(actions.run(row('new-1')), false);
 });
 
+test('stage words stay on the four labels, screen mark, and the two existing queue phrases', () => {
+  const { stageNote } = require('../Sources/FleetApp/Resources/web/member-chat.js');
+  const { Fleet } = require('../Sources/FleetApp/Resources/web/fleet.js');
+  const deferred = '排队 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回';
+  const cli = '排队 已排队，对方这一步做完就看到';
+  const cases = [
+    ['queued', '', 'deferred', deferred],
+    ['queued', 'screen', 'deferred', '排队（读屏） 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回'],
+    ['queued', 'transcript', 'cli', cli],
+    ['queued', 'desktop', 'cli', cli],
+    ['queued', 'screen', 'cli', '排队（读屏） 已排队，对方这一步做完就看到'],
+    ['written', 'transcript', '', '已写入'],
+    ['written', 'screen', '', '已写入（读屏）'],
+    ['delivered', 'transcript', '', '已送达'],
+    ['delivered', 'desktop', '', '已送达'],
+    ['delivered', 'screen', '', '已送达（读屏）'],
+    ['unconfirmed', 'transcript', '', '未确认，请先查看对话再重发'],
+    ['unconfirmed', 'screen', '', '未确认（读屏），请先查看对话再重发'],
+  ];
+  for (const [stage, evidence, queue, zh] of cases) {
+    assert.equal(stageNote(stage, evidence, queue), zh);
+    const en = Fleet.tr(zh, 'en');
+    assert.equal(en.includes('·'), false, en);
+    assert.notEqual(en, zh);
+  }
+  assert.equal(stageNote('delivered', 'transcript', '').includes('读屏'), false);
+  assert.equal(stageNote('delivered', 'desktop', '').includes('读屏'), false);
+  assert.equal(stageNote('', 'screen', 'cli'), '');
+  assert.equal(deliveryNote('unconfirmed'), '暂未确认送达，请先查看对话再重发');
+  assert.equal(deliveryNote('queued'), '已排队，对方这一步做完就看到');
+  assert.equal(deliveryNote('pending-local'), '对方正忙，等它空下来自动送');
+});
+
 for (const status of ['已结', '已办', '已完', '兑现', '已兑现']) {
   test(`resolveCurrentTask ignores inactive matter with status ${status}`, () => {
     const board = {
@@ -425,4 +468,61 @@ test('resolveCurrentTask only picks active matters owned by the member, not grou
   assert.equal(crewTask?.badge, 'M-other');
   assert.equal(crewTask?.text, '舰员甲手头事项');
   assert.equal(crewTask?.source, 'matter');
+});
+
+test('切人保留在途号，结算后切走清提示，编辑或新发话使旧回调失效', () => {
+  const session = createSession();
+  session.open('a');
+  session.compose('直投', 'direct');
+  session.startRoom('a', 'first');
+  session.startRoom('a', 'second');
+  assert.equal(session.finishRoom('a', 'second', '拒发'), true);
+  assert.equal(session.finishRoom('a', 'first', ''), false);
+  assert.equal(session.result('direct', 'delivered').matched, true);
+  assert.equal(session.snapshot().noteStatus, '');
+  assert.equal(session.snapshot().roomNotice, '拒发');
+  session.dismissRoom('a');
+  assert.equal(session.snapshot().roomNotice, '');
+  assert.equal(session.finishRoom('a', 'second', '旧失败'), false);
+  session.startRoom('a', 'third');
+  session.open('b');
+  assert.equal(session.finishRoom('a', 'third', '在途拒发'), true);
+  assert.equal(session.snapshot().roomNotice, '');
+  assert.equal(session.open('a').roomNotice, '在途拒发');
+  session.board();
+  assert.equal(session.open('a').roomNotice, '');
+  session.startRoom('a', 'before-board');
+  session.board();
+  session.open('a');
+  assert.equal(session.finishRoom('a', 'before-board', '拒发'), true);
+  session.startRoom('a', 'before-edit');
+  session.dismissRoom('a');
+  assert.equal(session.finishRoom('a', 'before-edit', '拒发'), false);
+  session.startRoom('a', 'fourth');
+  session.compose('新直投', 'new-direct');
+  assert.equal(session.finishRoom('a', 'fourth', '旧失败'), false);
+  assert.equal(session.snapshot().noteStatus, 'sending');
+});
+
+test('旧话恢复到成员草稿时只显示其拒发原因，新投递仍能独立结算', () => {
+  for (const type of ['sending', 'delivered', 'room']) {
+    const session = createSession();
+    session.open('a');
+    if (type === 'room') session.startRoom('a', 'new');
+    else session.compose('新话', 'new');
+    if (type === 'delivered') session.result('new', 'delivered');
+    session.recoveredRoom('a', '旧话拒发');
+    assert.equal(session.snapshot().roomNotice, '旧话拒发');
+    assert.equal(session.snapshot().noteStatus, '');
+    if (type === 'sending') assert.equal(session.result('new', 'delivered').matched, true);
+    if (type === 'room') assert.equal(session.finishRoom('a', 'new', ''), true);
+    assert.equal(session.snapshot().roomNotice, '旧话拒发');
+    assert.equal(session.snapshot().noteStatus, '');
+    session.dismissRoom('a');
+    assert.equal(session.snapshot().roomNotice, '');
+    assert.equal(session.snapshot().noteStatus, '');
+    session.compose('编辑后的话', 'next');
+    session.result('next', 'delivered');
+    assert.equal(session.snapshot().noteStatus, 'delivered');
+  }
 });

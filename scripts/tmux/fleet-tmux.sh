@@ -44,7 +44,7 @@ tmux_command() {
 
 start_one() {
   local key="$1" session="$2" cmd="$3" cwd="$4" env_file="$5" pending="$6" direct_id="$7" all="${8:-}"
-  local outcome check status signal
+  local outcome check status signal empty launched=0 started=""
   local pane=("${SHELL:-/bin/zsh}" -lc "$cmd")
   local options=()
   if [ "$pending" != "$REQUEST_TOKEN" ]; then
@@ -138,11 +138,40 @@ start_one() {
   launch+=" ; $(tmux_command set-option -t "$sid" status-right '#{?#{e|>=:#{client_width},76},"#{=18:pane_title}" %H:%M,%H:%M}')"
   launch+=" ; $(tmux_command set-option -t "$sid" status-right-length 32)"
   launch+=" ; $(tmux_command respawn-pane -k -t "$pane_id" -c "$cwd" "${pane[@]}")"
+  if [ -n "$RESTORE_UP" ]; then
+    # 在同一条连接上立即取新进程的身份，不能等核实失败后再按名字找。
+    launch+=" ; $(tmux_command display-message -p -t "$pane_id" '#{pid}|#{session_id}|#{pane_id}|#{pane_pid}')"
+  fi
   launch+=" ; $(tmux_command run-shell -t "$pane_id" -C "$check")"
-  outcome="$(fleet_tmux if-shell -F -t "$pane_id" "$guard" "$launch" </dev/null)"
-  if [ "$outcome" = alive ]; then
+  outcome="$(fleet_tmux if-shell -F -t "$pane_id" "$guard" "$launch" </dev/null)" || launched=$?
+  if [ -n "$RESTORE_UP" ] && [[ "$outcome" == "$server|$sid|$pane_id|"*$'\n'* ]]; then
+    started="${outcome%%$'\n'*}"
+    outcome="${outcome#*$'\n'}"
+  fi
+  if [ "$launched" -eq 0 ] && [ "$outcome" = alive ]; then
     echo "UP $key"
+    if [ -n "$started" ]; then
+      echo "STARTED $started"
+    fi
     return
+  fi
+  # A respawn that could not fork leaves a live pane with pane_pid -1 and no process. Audit and remove
+  # that session; a failed audit write is reported but never keeps the empty session.
+  empty="#{&&:#{==:#{pid},$server},#{&&:#{==:#{session_id},$sid},#{e|<=:#{pane_pid},0}}}"
+  empty="#{&&:$empty,#{&&:#{==:#{window_linked},0},#{==:#{pane_dead},0}}}"
+  snapshot="$(fleet_tmux if-shell -F -t "$pane_id" "$empty" \
+    "display-message -p -t '$pane_id' '#{pane_pid}|#{window_linked}|#{pane_dead}'" </dev/null 2>/dev/null)" || snapshot=""
+  if [ -n "$snapshot" ]; then
+    if ! printf '%s\n' "$snapshot" | python3 -B "$SCRIPT_DIR/../lib/kill_audit.py" "$0" startup-no-process "$key"; then
+      echo "开窗收壳的审计没写上，照旧收掉会话：${session}（${key}）" >&2
+    fi
+    if [ "$(fleet_tmux if-shell -F -t "$pane_id" "$empty" "display-message -p no-process ; kill-session -t '$sid'" </dev/null 2>/dev/null)" = no-process ]; then
+      echo "成员 $key 启动失败：窗格没有进程（pane_pid ≤ 0），已收掉会话 ${session}" >&2
+      return 3
+    fi
+  fi
+  if [ "$launched" -ne 0 ]; then
+    return "$launched"
   fi
   if [ -z "$outcome" ]; then
     echo "tmux 未确认已创建会话：${session}（${key}）" >&2
@@ -172,8 +201,13 @@ case "$ACTION" in
     ;;
   up)
     REQUEST_TOKEN=""
+    RESTORE_UP=""
     start_table=""
-    if [ "${1:-}" = "--import-token" ]; then
+    if [ "${1:-}" = "--restore" ]; then
+      [ "$#" -eq 2 ] || exit 3
+      RESTORE_UP=1
+      shift
+    elif [ "${1:-}" = "--import-token" ]; then
       REQUEST_TOKEN="${2:?缺少接管标识}"
       shift 2
       if [ "${1:-}" = "--import-table" ]; then
@@ -193,7 +227,7 @@ case "$ACTION" in
       tokens+=("$import_token")
       direct_ids+=("$direct_id")
       count=$((count + 1))
-    done < <(fleet_rows "$start_table")
+    done < <(fleet_rows "$start_table" "$RESTORE_UP")
     if [ "$#" -eq 0 ]; then
       if [ "$count" -eq 0 ]; then
         echo "NO_TMUX_ROWS"

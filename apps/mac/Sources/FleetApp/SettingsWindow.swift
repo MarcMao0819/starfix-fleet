@@ -87,6 +87,7 @@ final class SettingsController: NSObject {
     var quotaLevelErrors: [QuotaAlertSettings.Span: QuotaAlertSettings.LevelError] = [:]
     var quotaErrorBanners: [QuotaAlertSettings.Span: SettingsInlineErrorBanner] = [:]
     let quotaPushPopup = NSPopUpButton()
+    let apiPage = APIAllowancePage()
 
     var lang: String
     /// 同事书记卡片：随包 host_send.py 所在的脚本目录（测试换成临时目录）、卡片里的容器、上次按哪个目录、语言、推送开关和主机密钥文件建的。
@@ -134,6 +135,7 @@ final class SettingsController: NSObject {
             NotificationCenter.default.addObserver(self, selector: #selector(refreshControls), name: name, object: nil)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(windowDidResize), name: NSWindow.didResizeNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(clearAPIInputs), name: NSWindow.willCloseNotification, object: window)
 
         updateLanguage(language)
         selectCategory(.general, animated: false)
@@ -144,6 +146,7 @@ final class SettingsController: NSObject {
 
     func show() {
         reload()
+        if selectedCategory == .apiAllowance { apiPage.refresh() }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
@@ -155,7 +158,11 @@ final class SettingsController: NSObject {
 
     func selectCategory(_ category: SettingsCategory, animated: Bool = true) {
         let changed = selectedCategory != category
+        if selectedCategory == .apiAllowance && changed { clearAPIInputs() }
         selectedCategory = category
+        saveButton.isHidden = category == .apiAllowance
+        footerHintLabel.isHidden = category == .apiAllowance || window.contentLayoutRect.width < 540
+        if category == .apiAllowance && changed { apiPage.refresh() }
         for (cat, item) in sidebarItems {
             item.setSelected(cat == category)
         }
@@ -187,6 +194,11 @@ final class SettingsController: NSObject {
             }
         }
         rootView.needsLayout = true
+    }
+
+    @objc private func clearAPIInputs() {
+        apiPage.clearInputs()
+        statusBanner.update(kind: .hidden, message: "", motion: motion, animated: false)
     }
 
     /// Connections & updates with the peer secretary card scrolled into view; the page's「来话设置」lands here.
@@ -386,7 +398,7 @@ final class SettingsController: NSObject {
             self.sidebarSurface.isHidden = narrow
             self.narrowBarHeightConstraint.constant = narrow ? 42 : 0
             self.narrowBar.isHidden = !narrow
-            self.footerHintLabel.isHidden = totalWidth < 540
+            self.footerHintLabel.isHidden = totalWidth < 540 || self.selectedCategory == .apiAllowance
 
             let paneWidth = narrow ? totalWidth : max(320, totalWidth - Self.sidebarWidth)
             let stackVertical = paneWidth < 460

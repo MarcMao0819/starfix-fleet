@@ -535,7 +535,7 @@ public enum TmuxBridge {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: env.tmuxPath)
         proc.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
+        var environment = FleetEnv.childEnvironment
         environment.removeValue(forKey: "TMUX")
         environment.removeValue(forKey: "TMUX_PANE")
         environment.removeValue(forKey: "FLEET_TABLE")

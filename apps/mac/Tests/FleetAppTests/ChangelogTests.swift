@@ -126,10 +126,12 @@ struct ChangelogTests {
     @Test("更新日志窗口按版本分段，文字可选中，不摆到前面")
     func releaseNotesStayOffscreen() throws {
         let log = try #require(Changelog.parse(try changelogSourceData()))
-        let window = ReleaseNotesWindow.make(language: "en", changelog: log)
+        let info = ["CFBundleShortVersionString": "4.5.6", "CFBundleVersion": "3141"]
+        let window = ReleaseNotesWindow.make(language: "en", changelog: log, info: info)
         defer { window.close() }
         #expect(window.isVisible == false)
         let view = try #require(textView(in: window.contentView))
+        #expect(view.string.hasPrefix("Starfix 4.5.6 (3141)\n"))
         #expect(view.isEditable == false)
         #expect(view.isSelectable == true)
         #expect(view.string.contains("1056\n"))
@@ -137,6 +139,16 @@ struct ChangelogTests {
         #expect(!view.string.contains("·"))
         #expect(view.string.contains("The terminal area at the top right"))
         #expect(!view.string.contains("右上角终端区"))
+    }
+
+    @Test("更新日志顶部显示当前版本和构建号，首条构建号相同时不重复")
+    func currentBuildHeading() throws {
+        let info = ["CFBundleShortVersionString": "4.5.6", "CFBundleVersion": "7"]
+        let log = Changelog(entries: [.init(build: 7, zh: ["本次更新"], en: ["Changes"])])
+        let window = ReleaseNotesWindow.make(language: "zh", changelog: log, info: info)
+        defer { window.close() }
+        let view = try #require(textView(in: window.contentView))
+        #expect(view.string == "Starfix 4.5.6（7）\n\n• 本次更新")
     }
 
     private func textFields(in view: NSView?) -> [NSTextField] {

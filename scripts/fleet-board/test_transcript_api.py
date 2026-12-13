@@ -1,4 +1,5 @@
 import http.client
+import io
 import json
 import os
 import struct
@@ -25,6 +26,25 @@ from sessions.member_activity import MemberActivity
 
 def stamp(seconds):
     return datetime.fromtimestamp(seconds, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def agy_test_worker(db_path, fault):
+    import sqlite3
+    copy = members.agy_reader.copy_file
+
+    def copy_during_write(source, dest):
+        copy(source, dest)
+        if source == Path(db_path):
+            with sqlite3.connect(source) as writer:
+                writer.execute("INSERT INTO steps DEFAULT VALUES")
+
+    def fail_read(*args, **kwargs):
+        raise AssertionError("测试消息正文", db_path)
+
+    failure = (patch.object(members, "read_page", fail_read) if fault == "assertion" else
+               patch.object(members.agy_reader, "copy_file", copy_during_write))
+    with failure, patch.object(server.BoardProcesses, "list", return_value=[]):
+        server.transcript_worker_main()
 
 
 class TranscriptApiTests(unittest.TestCase):
@@ -653,6 +673,88 @@ class TranscriptApiTests(unittest.TestCase):
         reset = self.api(member="sample", after=increment["after"])[1]
         self.assertTrue(reset["switched"])
         self.assertIsNone(reset["settings"]["model"])
+
+    def test_member_lookup_error_keeps_cursor_for_batch_and_single_retry(self):
+        after = self.api(member="sample")[1]["after"]
+        with patch.object(self.transcript, "record", side_effect=RuntimeError("读取中断")):
+            status, batch = self.batch([{"member": "sample", "after": after}, {"member": "pending"}])
+            single, page = self.api(member="sample", after=after)
+        self.assertEqual((status, single), (200, 200))
+        self.assertEqual(batch["members"]["sample"], page)
+        self.assertEqual(page["reason"], "成员的会话记录暂时不可读")
+        self.assertEqual(page["after"], after)
+        self.assertEqual(batch["members"]["pending"]["reason"], "成员未登记")
+
+    def start_agy_worker(self, fault="snapshot", stderr=None):
+        from sessions.test_agy import conversation
+        root = self.table.parent
+        db = root / ".gemini" / "antigravity-cli" / "conversations" / "writing.db"
+        db.parent.mkdir(parents=True)
+        conversation(db, [])
+        self.records.rename(root / "projects")
+        self.table.write_text(json.dumps({
+            "writing": {"vendor": "agy", "agent_session": "writing"},
+            "sample": {"vendor": "claude", "agent_session": "sample"},
+        }))
+        self.handler.paths.update(root=str(root), fleet_table=str(self.table))
+        self.handler.worker = worker = server.TranscriptWorker()
+        self.addCleanup(worker.close)
+        script = "import sys, test_transcript_api as t; t.agy_test_worker(*sys.argv[1:])"
+        worker.proc = subprocess.Popen(
+            [sys.executable, "-c", script, str(db), fault], cwd=Path(__file__).parent,
+            env=dict(os.environ, HOME=str(root), CLAUDE_CONFIG_DIR=str(root)),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr, text=True)
+        return worker
+
+    def assert_repeated_agy_batch_isolated(self, worker):
+        proc = worker.proc
+        for _ in range(2):
+            status, batch = self.batch([{"member": "sample"}, {"member": "writing"}])
+            self.assertEqual(status, 200)
+            self.assertEqual(batch["members"]["writing"]["reason"], "成员的会话记录暂时不可读")
+            self.assertEqual(batch["members"]["sample"]["messages"][-1]["text"], "old latest")
+            self.assertEqual(worker.retry_after, 0)
+            self.assertIs(worker.proc, proc)
+            self.assertIsNone(proc.poll())
+
+    def test_repeated_agy_batch_errors_keep_worker_alive_without_cooldown(self):
+        self.assert_repeated_agy_batch_isolated(self.start_agy_worker())
+
+    def test_unexpected_agy_error_logs_only_type_and_location_once(self):
+        log = self.table.parent / "worker.log"
+        with log.open("w") as stderr:
+            worker = self.start_agy_worker("assertion", stderr)
+        self.assert_repeated_agy_batch_isolated(worker)
+        self.assertRegex(log.read_text(), r"\A成员会话读取异常 AssertionError test_transcript_api\.py:\d+ fail_read\n\Z")
+
+    def test_read_diagnostic_ignores_known_errors_and_expires_per_site(self):
+        import sqlite3
+        errors = [OSError(), sqlite3.OperationalError(), AssertionError(), TypeError(), KeyError(), AssertionError()]
+        with patch.object(self.transcript, "one", side_effect=errors), \
+                patch.object(members, "READ_DIAGNOSTIC_LIMIT", 2), \
+                patch.object(members, "time") as clock, patch.object(sys, "stderr", io.StringIO()) as log:
+            for now in (0, 1, 2, 3, 4, 63):
+                clock.monotonic.return_value = now
+                self.assertEqual(self.transcript.page("member=sample")["reason"], "成员的会话记录暂时不可读")
+        self.assertEqual([line.split()[1] for line in log.getvalue().splitlines()],
+                         ["AssertionError", "TypeError", "AssertionError"])
+
+    def test_changing_agy_snapshot_does_not_interrupt_other_members_or_worker(self):
+        worker = self.start_agy_worker()
+        proc = worker.proc
+        status, batch = self.batch([{"member": "writing"}, {"member": "sample"}])
+        followup, page = self.api(member="sample", limit=1)
+        self.assertEqual((status, followup), (200, 200))
+        failed = batch["members"]["writing"]
+        self.assertEqual(failed["reason"], "成员的会话记录暂时不可读")
+        self.assertEqual(failed["messages"], [])
+        self.assertEqual(failed["pending"], [])
+        self.assertEqual(batch["members"]["sample"]["messages"][-1]["text"], "old latest")
+        self.assertEqual(page["messages"][0]["text"], "old latest")
+        self.assertEqual(self.api(member="writing")[1]["reason"], failed["reason"])
+        self.assertIs(worker.proc, proc)
+        self.assertIsNone(proc.poll())
+        self.assertEqual(worker.retry_after, 0)
 
     def test_worker_history_uses_same_generation_as_batch_after_truncation(self):
         config = self.table.parent / "claude"

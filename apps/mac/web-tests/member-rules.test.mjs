@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {fileURLToPath} from 'node:url';
+import { runBrowserScript } from './browser-script.mjs';
 import {runInNewContext} from 'node:vm';
 import rules from '../Sources/FleetApp/Resources/web/member-rules.js';
 import {Fleet, memberGroups, memberView} from '../Sources/FleetApp/Resources/web/fleet.js';
@@ -277,7 +276,6 @@ test('connect loads rules while collapsed when onSignature is set, throttles ref
   assert.equal(seen[2][1], rules.signature(data.layers));
 });
 
-test('main-window info drawer orange dot tracks unread member rules in zh and en', () => {
-  const script = fileURLToPath(new URL('./rules-dot-browser.py', import.meta.url));
-  execFileSync('python3', [script], {timeout: 120000, stdio: 'inherit'});
+test('main-window info drawer orange dot tracks unread member rules in zh and en', (t) => {
+  runBrowserScript(t, './rules-dot-browser.py');
 });

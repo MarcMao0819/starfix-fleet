@@ -177,10 +177,11 @@ def run(browser, screenshots, theme):
         result(last_say(), 'queued')
     expect(page.locator('.pp-plane[data-phase="queued"]')).to_have_count(2)
     assert page.evaluate("[...document.querySelectorAll('.pp-plane')].map(e => e.dataset.grab)") == ['no', 'yes']
-    # 两架都绕起来、彼此不叠在一起了，再去点前面那架
+    # 两架都停住、不绕，彼此不叠在同一个点，再去点前面那架
     page.wait_for_function("""() => {
         const planes = [...document.querySelectorAll('.pp-plane')];
-        if (!planes.every(e => e.getAnimations().some(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity))) return false;
+        if (planes.length !== 2) return false;
+        if (!planes.every(e => e.classList.contains('is-parked') && !e.getAnimations().some(a => a.playState === 'running'))) return false;
         const [a, b] = planes.map(e => new DOMMatrix(getComputedStyle(e).transform));
         return Math.hypot(a.e - b.e, a.f - b.f) > 44;
     }""", timeout=15 * 1000)
@@ -190,13 +191,13 @@ def run(browser, screenshots, theme):
     assert page.evaluate("posted.filter(m => m.type === 'recallQueued').length") == before
     shot('主窗口-撤不了的不让拽')
 
-    # ---- 窗口被盖住：停；露出来：接着飞 ----
-    page.wait_for_function("FleetClient && [...document.querySelectorAll('.pp-plane')].every(e => e.getAnimations().some(a => a.playState === 'running'))")
+    # ---- 窗口被盖住、再露出来：排队的仍停着，不接着绕 ----
+    page.wait_for_function("[...document.querySelectorAll('.pp-plane')].every(e => e.classList.contains('is-parked'))")
     page.evaluate("FleetLive.setCovered({covered: true})")
     page.wait_for_timeout(150)
-    assert page.evaluate("[...document.querySelectorAll('.pp-plane')].every(e => e.getAnimations().every(a => a.playState === 'paused'))")
+    assert page.evaluate("[...document.querySelectorAll('.pp-plane')].every(e => e.classList.contains('is-parked') && !e.getAnimations().some(a => a.playState === 'running'))")
     page.evaluate("FleetLive.setCovered({covered: false})")
-    assert page.evaluate("[...document.querySelectorAll('.pp-plane')].every(e => e.getAnimations().some(a => a.playState === 'running'))")
+    assert page.evaluate("[...document.querySelectorAll('.pp-plane')].every(e => e.classList.contains('is-parked') && !e.getAnimations().some(a => a.playState === 'running'))")
 
     # ---- 设置里关掉「发送动画（纸飞机）」：在飞的收起，新发的不起 ----
     page.evaluate("Fleet.setFeatures({...Fleet.state.features, sendPlanes: false})")
@@ -211,7 +212,7 @@ def run(browser, screenshots, theme):
     result(quiet, 'delivered')
     page.evaluate("Fleet.setFeatures({...Fleet.state.features, sendPlanes: true})")
 
-    # ---- 书记用脚本发给成员的话：从书记头像起飞，绕着目标那一行飞；送到就落，追回就被打下来 ----
+    # ---- 书记用脚本发给成员的话：从书记头像起飞，停在目标那一行旁边；送到就落，追回就被打下来 ----
     def pull(*events):
         SENDS.extend(events)
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
@@ -251,10 +252,10 @@ def run(browser, screenshots, theme):
     expect(planes).to_have_count(1)
     assert page.evaluate("id => posted.filter(m => m.type === 'planeLand' && m.id === id).length", direct['id']) == 1
     expect(guest).to_have_attribute('data-grab', 'no')
-    page.wait_for_function("document.querySelector('.pp-plane').getAnimations().some(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity)")
+    page.wait_for_function("(() => { const e = document.querySelector('.pp-plane'); return !!e && e.classList.contains('is-parked') && !e.getAnimations().some(a => a.playState === 'running'); })()")
     spot = page.evaluate("(() => { const m = new DOMMatrix(getComputedStyle(document.querySelector('.pp-plane')).transform); return [m.e, m.f]; })()")
     row = page.locator('.mrow[data-key="a"]').bounding_box()
-    assert rail['x'] - 2 <= spot[0] <= rail['x'] + rail['width'] + 2, (spot, rail)                   # 只在左栏里绕
+    assert rail['x'] - 2 <= spot[0] <= rail['x'] + rail['width'] + 2, (spot, rail)                   # 停在左栏里
     assert abs(spot[1] - (row['y'] + row['height'] / 2)) < 140, (spot, row)
     shot('主窗口-书记发的话绕着成员飞')
     asked = page.evaluate("posted.filter(m => m.type === 'recallQueued').length")
@@ -307,7 +308,7 @@ def run(browser, screenshots, theme):
     expect(planes).to_have_count(0)                                       # 主窗口里不画
     result(held, 'queued', '观测员甲')
     page.wait_for_function("JSON.stringify(deskPlanes()) === JSON.stringify([['queued', 'yes']])")
-    page.wait_for_function("pop_planes.document.querySelector('.pp-plane').getAnimations().some(a => a.effect.getTiming().iterations === Infinity)")
+    page.wait_for_function("(() => { const e = pop_planes.document.querySelector('.pp-plane'); return !!e && e.classList.contains('is-parked') && !e.getAnimations().some(a => a.playState === 'running'); })()")
     # 那层小窗平时不接鼠标：原生拿鼠标位置来问，凑到飞机边上才说「接」
     assert page.evaluate("posted.filter(m => m.command === 'dockRail' && 'planes' in m).at(-1).planes") is True
     assert page.evaluate("""() => {

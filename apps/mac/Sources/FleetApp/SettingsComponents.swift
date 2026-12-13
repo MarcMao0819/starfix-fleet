@@ -6,6 +6,7 @@ enum SettingsCategory: String, CaseIterable {
     case appearance
     case composer
     case notifications
+    case apiAllowance
     case members
     case connections
     case pointer
@@ -16,6 +17,7 @@ enum SettingsCategory: String, CaseIterable {
         case .appearance: "macwindow"
         case .composer: "text.bubble"
         case .notifications: "bell.badge"
+        case .apiAllowance: "creditcard"
         case .members: "person.2"
         case .connections: "link"
         case .pointer: "cursorarrow.click"
@@ -28,6 +30,7 @@ enum SettingsCategory: String, CaseIterable {
         case .appearance: L("界面与布局", "Layout & Display", lang)
         case .composer: L("浮动输入框", "Floating Composer", lang)
         case .notifications: L("信息与提醒", "Info & Alerts", lang)
+        case .apiAllowance: L("API 额度", "API Allowance", lang)
         case .members: L("成员与交接", "Members & Handoff", lang)
         case .connections: L("接入与更新", "Connections & Updates", lang)
         case .pointer: L("鼠标操作", "Pointer Behavior", lang)
@@ -44,6 +47,8 @@ enum SettingsCategory: String, CaseIterable {
             L("浮动输入框行为、显示附件与发送动效。", "Floating composer behavior, attached panels, and send animations.", lang)
         case .notifications:
             L("状态显示、系统提醒与额度告警阈值。", "Status indicators, system reminders, and quota alert thresholds.", lang)
+        case .apiAllowance:
+            L("各档独立计费。钥匙只保存在本机，存好后无法查看。", "Each profile has its own allowance. Stored keys stay on this Mac and cannot be displayed.", lang)
         case .members:
             L("通用自动交接范围与成员发话规则。", "Universal auto-handoff scope and member messaging rules.", lang)
         case .connections:

@@ -133,7 +133,7 @@ def bind(tools, table, key, *, wait=0):
         argv = [proc.executable, *argv[1:]]
     if not argv or not os.path.isabs(argv[0]):
         raise ValueError("无法确认代理可执行文件")
-    resume = move.direct_argv(vendor, argv, sid)
+    resume, command = move.direct_launch(vendor, argv, sid, saved["cmd"], cwd)
     if (pane() != original or not any(p.pid == proc.pid and p.started == proc.started and p.tty == tty
                                       for p in processes.list())):
         raise ValueError("绑号期间窗格或进程已经变化")
@@ -141,5 +141,5 @@ def bind(tools, table, key, *, wait=0):
     if live_id(tools, proc, vendor, current_files) != sid:
         raise ValueError("绑号期间代理会话号已变化")
     saved.update(vendor=vendor, seat=seat, agent_session=sid, session=key, cwd=cwd, resume_argv=resume,
-                 cmd=shlex.join(resume), initial_process=[proc.pid, proc.started])
+                 cmd=command, initial_process=[proc.pid, proc.started])
     return True

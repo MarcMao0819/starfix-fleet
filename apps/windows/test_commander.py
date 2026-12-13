@@ -125,6 +125,95 @@ class WindowTests(unittest.TestCase):
             self.assertEqual(self.call(self.window,'POST','/api/window',msg)[1]['status'],'unconfirmed')
             send.assert_called_once()
 
+    def old_question(self, **author):
+        roster = dict(lead=dict(role='captain'), sec=dict(role='secretary'), worker=author)
+        (self.root / 'fleet-table.json').write_text(json.dumps(roster))
+        self.host.roster.members.return_value = {key: dict(key=key, name=key) for key in roster}
+        folder = self.root / 'matters'
+        folder.mkdir()
+        (folder / 'worker.jsonl').write_text(json.dumps(dict(kind='ask', id='pick', title='先核哪批')) + '\n')
+        self.delivery = self.stack.enter_context(patch.object(wez, 'send_member', return_value='DELIVERED'))
+
+    def answer(self, text='甲', previous='', retry=False):
+        msg = dict(type='matterAnswer', id='worker/pick', text=text, message='先核' + text,
+                   previous=previous, retry=retry)
+        status, reply = self.call(self.window, 'POST', '/api/window', msg)
+        self.assertEqual(status, 200, reply)
+        question, = self.window.fleet.board()['matters']['questions']
+        self.assertEqual(question['member'], 'worker')
+        self.assertEqual(question['answer']['text'], text)
+        return question['answer']
+
+    def test_crew_answer_and_edit_go_only_to_lead(self):
+        self.old_question(role='crew', captain='lead')
+        first = self.answer()
+        self.assertEqual(first['targets'], {'lead': 'delivered'})
+        edited = self.answer('乙', previous=first['token'])
+        self.assertEqual(edited['targets'], {'lead': 'delivered'})
+        duplicate = dict(type='matterAnswer', id='worker/pick', text='乙', message='先核乙',
+                         previous=edited['token'], retry=True)
+        self.assertEqual(self.call(self.window, 'POST', '/api/window', duplicate)[0], 400)
+        self.assertEqual([(c.args[1]['key'], c.args[2]) for c in self.delivery.call_args_list],
+                         [('lead', '先核甲'), ('lead', '先核乙')])
+
+    def test_crew_retry_replaces_old_recipients_and_never_falls_back(self):
+        self.old_question(role='crew', captain='lead')
+        old = dict(kind='answer', id='worker/pick', token='old', at='12:00', text='甲',
+                   targets={'worker': 'failed', 'sec': 'delivered'})
+        (self.root / 'matters/owner.jsonl').write_text(json.dumps(old) + '\n')
+        self.delivery.side_effect = ['UNCONFIRMED', 'DELIVERED']
+        failed = self.answer(previous='old', retry=True)
+        self.assertEqual(failed['targets'], {'lead': 'unconfirmed'})
+        retried = self.answer(previous=failed['token'], retry=True)
+        self.assertEqual(retried['targets'], {'lead': 'delivered'})
+        self.assertEqual([c.args[1]['key'] for c in self.delivery.call_args_list], ['lead', 'lead'])
+
+    def test_crew_without_lead_saves_answer_and_edit_only(self):
+        self.old_question(role='crew')
+        first = self.answer()
+        self.assertEqual(first['targets'], {})
+        self.assertEqual(self.answer('乙', previous=first['token'])['targets'], {})
+        self.delivery.assert_not_called()
+
+    def test_crew_retry_without_lead_clears_old_failed_targets(self):
+        self.old_question(role='crew', captain='gone')
+        old = dict(kind='answer', id='worker/pick', token='old', at='12:00', text='甲',
+                   targets={'worker': 'failed', 'sec': 'failed'})
+        (self.root / 'matters/owner.jsonl').write_text(json.dumps(old) + '\n')
+        self.assertEqual(self.answer(previous='old', retry=True)['targets'], {})
+        self.delivery.assert_not_called()
+
+    def assert_retry_rejected_without_write(self, answer):
+        journal = self.root / 'matters/owner.jsonl'
+        before = journal.read_bytes()
+        msg = dict(type='matterAnswer', id='worker/pick', text='甲', message='先核甲',
+                   previous=answer['token'], retry=True)
+        self.assertEqual(self.call(self.window, 'POST', '/api/window', msg),
+                         (400, {'error': '此答复已送达'}))
+        self.assertEqual(journal.read_bytes(), before)
+        self.delivery.assert_not_called()
+
+    def test_crew_retry_clears_failure_when_secretary_lead_already_received_copy(self):
+        self.old_question(role='crew', captain='sec')
+        old = dict(kind='answer', id='worker/pick', token='old', at='12:00', text='甲',
+                   targets={'worker': 'failed', 'sec': 'delivered'})
+        (self.root / 'matters/owner.jsonl').write_text(json.dumps(old) + '\n')
+        cleaned = self.answer(previous='old', retry=True)
+        self.assertEqual(cleaned['targets'], {'sec': 'delivered'})
+        self.assertNotEqual(cleaned['token'], 'old')
+        self.assert_retry_rejected_without_write(cleaned)
+
+    def test_crew_saved_answer_without_lead_cannot_be_retried(self):
+        self.old_question(role='crew')
+        saved = self.answer()
+        self.assertEqual(saved['targets'], {})
+        self.assert_retry_rejected_without_write(saved)
+
+    def test_legacy_asker_without_explicit_role_keeps_direct_delivery_and_copy(self):
+        self.old_question(captain='lead')
+        self.assertEqual(self.answer()['targets'], {'worker': 'delivered', 'sec': 'delivered'})
+        self.assertEqual([c.args[1]['key'] for c in self.delivery.call_args_list], ['worker', 'sec'])
+
     def test_matter_retry_keeps_already_delivered_target(self):
         other = 'wez-claude-' + str(uuid.uuid4())
         members = {self.key:dict(self.row,role='secretary'), other:dict(wez.member_for_key(other),role='crew',base=str(self.root),name='提问人')}

@@ -1,4 +1,47 @@
 import AppKit
+import FleetCore
+
+enum LocalVersion {
+    static var info: [String: Any] {
+        let bundle = Bundle.main.infoDictionary ?? [:]
+        #if DEBUG
+        // 直接从源码运行时没有应用包。此处只供显示，不参与更新判定。
+        if bundle["CFBundleShortVersionString"] == nil, bundle["CFBundleVersion"] == nil {
+            return source
+        }
+        #endif
+        return bundle
+    }
+
+    #if DEBUG
+    private static let source: [String: String] = {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../..").standardizedFileURL
+        guard let raw = try? String(contentsOf: root.appendingPathComponent("VERSION"), encoding: .utf8),
+              let version = UpdateVersion.publicVersion(raw.trimmingCharacters(in: .whitespacesAndNewlines)) else { return [:] }
+        var info = ["CFBundleShortVersionString": version]
+        let git = Process()
+        git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        git.arguments = ["-C", root.path, "rev-list", "--count", "HEAD"]
+        let pipe = Pipe()
+        git.standardOutput = pipe
+        git.standardError = FileHandle.nullDevice
+        guard (try? git.run()) != nil else { return info }
+        git.waitUntilExit()
+        if git.terminationStatus == 0,
+           let build = UpdateVersion.parse(String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)) {
+            info["CFBundleVersion"] = String(build)
+        }
+        return info
+    }()
+    #endif
+
+    static func label(info: [String: Any] = LocalVersion.info, language: String) -> String? {
+        let version = UpdateVersion.publicVersion(info["CFBundleShortVersionString"] as? String)
+        guard let build = UpdateVersion.parse(info["CFBundleVersion"] as? String) else { return version }
+        return UpdateVersion.display(version, build: build, language: language)
+    }
+}
 
 /// 拼标准关于面板的选项。纯函数：只看入参，不读 Bundle、不碰窗口，方便单测。
 enum AboutPanel {
@@ -16,20 +59,10 @@ enum AboutPanel {
         return options
     }
 
-    /// 版本栏：`0.1.0（build 123 · abc1234）`，英文用半角括号。build、提交号都读不到（源码 debug 版）就只写原版本号，不留空括号。
     static func versionText(info: [String: Any], language: String) -> String {
-        let version = piece(info, "CFBundleShortVersionString") ?? "0.1.0"
-        let build = piece(info, "CFBundleVersion").map { "build " + $0 }
-        let commit = piece(info, "FleetCommit")
-        let marks = [build, commit].compactMap { $0 }
-        guard !marks.isEmpty else { return version }
-        let english = language == "en"
-        return version + (english ? " (" : "（") + marks.joined(separator: " · ") + (english ? ")" : "）")
-    }
-
-    private static func piece(_ info: [String: Any], _ key: String) -> String? {
-        guard let raw = info[key] as? String else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? nil : trimmed
+        let label = LocalVersion.label(info: info, language: language) ?? (language == "en" ? "Development" : "开发版")
+        guard let commit = (info["FleetCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !commit.isEmpty else { return label }
+        return label + " · " + commit
     }
 }

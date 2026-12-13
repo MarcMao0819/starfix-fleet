@@ -11,6 +11,7 @@ cleanup() {
   if [ -f "$FLEET_TMUX_SH" ]; then
     FLEET_HOME="$TMP/home" FLEET_TMUX_SOCKET="$TMP/sock" bash "$FLEET_TMUX_SH" stop --all >/dev/null 2>&1 || true
     FLEET_HOME="$TMP/loginhome" FLEET_TMUX_SOCKET="$TMP/loginsock" bash "$FLEET_TMUX_SH" stop --all >/dev/null 2>&1 || true
+    FLEET_HOME="$TMP/forkhome" FLEET_TMUX_SOCKET="$TMP/forksock" bash "$FLEET_TMUX_SH" stop --all >/dev/null 2>&1 || true
   fi
   rm -rf "$TMP"
 }
@@ -234,5 +235,79 @@ if [ "$left_len" != "40" ] || [ "$left_fmt" != "[#{session_name}] " ]; then
   echo "FAIL: expected status-left-length=40 and full session_name format, got len='$left_len' fmt='$left_fmt'" >&2
   exit 1
 fi
+
+# 7) A respawn that cannot fork leaves a live pane with pane_pid -1. Startup reports it, audits and removes
+#    the session; stop removes such a session and audits it as having no process. The private server runs
+#    under a process limit, and short-lived sleeps push this account past it only around the respawn.
+FORK_HOME="$TMP/forkhome" FORK_SOCK="$TMP/forksock"
+mkdir -p "$FORK_HOME"
+user_processes() { ps -U "$(id -u)" -o pid= | wc -l | tr -d ' '; }
+FORK_LIMIT=$(( $(user_processes) + 200 ))
+(ulimit -u "$FORK_LIMIT"; FLEET_HOME="$FORK_HOME" FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux new-session -d -s holder /bin/sleep 600)
+FORK_ADAPTER="$TMP/tmux-fork-adapter"
+cat > "$FORK_ADAPTER" <<ADAPTER
+#!/bin/bash
+real="$(resolve_tmux_bin)"
+case "\$*" in
+  *respawn-pane*) ;;
+  *) exec "\$real" "\$@" ;;
+esac
+hogs=()
+n=\$(( $FORK_LIMIT + 40 - \$(ps -U "\$(id -u)" -o pid= | wc -l) ))
+for ((; n > 0; n--)); do /bin/sleep 30 & hogs+=(\$!); done
+"\$real" "\$@"; rc=\$?
+kill "\${hogs[@]}" 2>/dev/null; wait 2>/dev/null
+# Make the audit unwritable only after the placeholder respawn was audited.
+[ -z "\${FORK_BLOCK_AUDIT:-}" ] || chmod 400 "\$FLEET_HOME/.audit/kill.log"
+exit \$rc
+ADAPTER
+chmod 700 "$FORK_ADAPTER"
+printf '{"hollow":{"name":"hollow","backend":"tmux","cmd":"exec sleep 60"}}\n' > "$FORK_HOME/fleet-table.json"
+last_audit() {
+  python3 -c 'import json, sys; r = json.loads(open(sys.argv[1]).read().splitlines()[-1]); print(r["action"], r["signal"], r["pids"], r.get("no_process_panes"), r["member"])' "$FORK_HOME/.audit/kill.log"
+}
+start_hollow() {
+  if reason="$(FLEET_HOME="$FORK_HOME" FLEET_TMUX_SOCKET="$FORK_SOCK" FLEET_TMUX="$FORK_ADAPTER" FORK_BLOCK_AUDIT="${1:-}" bash "$FLEET_TMUX_SH" up hollow 2>&1)"; then
+    echo "FAIL: pane without a process reported UP: $reason" >&2
+    exit 1
+  fi
+  if [[ "$reason" != *"窗格没有进程"* ]] ||
+     FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux has-session -t '=hollow' 2>/dev/null ||
+     ! FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux has-session -t '=holder' 2>/dev/null; then
+    echo "FAIL: pane without a process was not reported and removed: $reason" >&2
+    exit 1
+  fi
+}
+# An audit that cannot be written is reported, and the empty session is still removed.
+start_hollow block-audit
+if [[ "$reason" != *"开窗收壳的审计没写上"* ]] || [[ "$(last_audit)" != "respawn-pane SIGHUP ["*"] None hollow" ]]; then
+  echo "FAIL: failed startup audit was not reported: $reason" >&2
+  exit 1
+fi
+chmod 600 "$FORK_HOME/.audit/kill.log"
+start_hollow
+if [ "$(last_audit)" != "startup-no-process none [] 1 hollow" ]; then
+  echo "FAIL: startup did not audit the removed pane without a process: $(last_audit)" >&2
+  exit 1
+fi
+
+FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux new-session -d -s hollow /bin/sleep 600
+FLEET_TMUX_SOCKET="$FORK_SOCK" "$FORK_ADAPTER" -S "$FORK_SOCK" respawn-pane -k -t '=hollow:' /bin/sleep 600 2>/dev/null || true
+hollow="$(FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux list-panes -s -t '=hollow:' -F '#{pane_pid}|#{window_linked}|#{pane_dead}')"
+if [ "$hollow" != "-1|0|0" ]; then
+  echo "FAIL: fixture did not produce a pane without a process: $hollow" >&2
+  exit 1
+fi
+if ! FLEET_HOME="$FORK_HOME" FLEET_TMUX_SOCKET="$FORK_SOCK" bash "$FLEET_TMUX_SH" stop hollow ||
+   FLEET_TMUX_SOCKET="$FORK_SOCK" fleet_tmux has-session -t '=hollow' 2>/dev/null; then
+  echo "FAIL: stop did not remove the pane without a process" >&2
+  exit 1
+fi
+audit="$(last_audit)"
+if [ "$audit" != "kill-session none [] 1 hollow" ]; then
+  echo "FAIL: stop did not audit the pane without a process: $audit" >&2
+  exit 1
+fi
+FLEET_HOME="$FORK_HOME" FLEET_TMUX_SOCKET="$FORK_SOCK" bash "$FLEET_TMUX_SH" stop --all >/dev/null
 
 echo "ALL PASS"

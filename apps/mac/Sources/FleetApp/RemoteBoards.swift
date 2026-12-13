@@ -380,9 +380,11 @@ extension RemoteBoards {
     /// Everything the card needs beyond the board snapshot. Sent only when it changed.
     private func pushPeer(_ id: String) {
         guard let host = hosts.first(where: { $0.id == id }) else { return }
+        let release = ReleaseBuild.read(releaseManifest)
         var state: [String: Any] = [
             "secretary": host.peerSecretary?.bridgeValue ?? NSNull(),
-            "release": ReleaseBuild.read(releaseManifest) ?? NSNull(),
+            "release": release?.build ?? NSNull(),
+            "release_version": release?.version ?? NSNull(),
             "log": host.peerSecretary == nil ? [] : PeerLog.recent(peerID: id, fleetHome: env.fleetHome),
             "running": running[id] ?? NSNull(),
             "result": results[id] ?? NSNull(),

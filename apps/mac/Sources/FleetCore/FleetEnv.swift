@@ -30,8 +30,15 @@ public struct FleetEnv: Equatable, Sendable {
     public let sendWait: String?
     public let deliveryTimeout: String?
 
-    public var scriptEnvironment: [String: String] {
+    // 聊天室标记只由本次聊天室投递显式写入，其他子进程不能从应用继承。
+    public static var childEnvironment: [String: String] {
         var environment = ProcessInfo.processInfo.environment
+        environment.removeValue(forKey: "FLEET_ROOM")
+        return environment
+    }
+
+    public var scriptEnvironment: [String: String] {
+        var environment = Self.childEnvironment
         environment["STARFIX_FEATURE_DOMAIN"] = FeaturePreferences.suite
         environment["FLEET_HOME"] = fleetHome.path
         environment["FLEET_TABLE"] = fleetTable.path

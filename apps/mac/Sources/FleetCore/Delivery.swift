@@ -408,7 +408,7 @@ public enum Delivery {
         let message = roomTemplate.map { roomMessage(text: text, replyTemplate: $0, deliveryID: requestID) } ?? text
         let outcome = await performSend(env, to: recipient, text: message, sendQueuedNow: sendQueuedNow,
                                         cloudConfirmed: cloudConfirmed, requestID: requestID, liveVendor: liveVendor,
-                                        recordOrdinaryChat: roomTemplate == nil)
+                                        isRoom: roomTemplate != nil)
         if roomTemplate != nil {
             let state: OwnerChat.RoomDeliveryState = switch outcome.result {
             case .delivered: .delivered
@@ -424,7 +424,7 @@ public enum Delivery {
 
     private static func performSend(_ env: FleetEnv, to recipient: Member, text: String, sendQueuedNow: Bool,
                                     cloudConfirmed: Bool, requestID: String, liveVendor: String?,
-                                    recordOrdinaryChat: Bool) async -> (result: DeliveryResult, effectiveFamily: String) {
+                                    isRoom: Bool) async -> (result: DeliveryResult, effectiveFamily: String) {
         let desktop = recipient.backend?.hasSuffix("-desktop") == true
         let target = desktop ? (recipient.agentSession ?? recipient.key) : recipient.backend == "iterm" ? (recipient.iterm ?? recipient.key) : recipient.tmuxSession
         let initialFamily = effectiveVendorFamily(recipientVendor: recipient.vendor, liveVendor: liveVendor)
@@ -509,6 +509,8 @@ public enum Delivery {
                 }
                 environment["FLEET_DISPATCH_SOURCE"] = "client"
                 environment["FLEET_DELIVERY_ID"] = requestID   // 排上队时记这一笔的投递号，撤回靠它
+                // 抬头和来源标记都以本次获准的回话模板为准，直投清掉继承的标记。
+                environment["FLEET_ROOM"] = isRoom ? "1" : nil
                 environment["FLEET_TARGET_VENDOR"] = targetVendorEnv
                 proc.environment = environment
                 let output = Pipe()
@@ -582,7 +584,7 @@ public enum Delivery {
         }
 
         let finalFamily = effectiveVendorFamily(recipientVendor: recipient.vendor, liveVendor: liveVendor, reportedCLI: reportedCLI)
-        if sendQueuedNow || !recordOrdinaryChat { return (result, finalFamily) }
+        if sendQueuedNow || isRoom { return (result, finalFamily) }
 
         let recordedText: String
         switch result {

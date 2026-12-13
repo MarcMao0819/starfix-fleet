@@ -97,3 +97,22 @@ test('restoring a failed send keeps the newer text, selection and files', () => 
     files: [{ name: 'second' }, { name: 'first' }],
   });
 });
+
+test('成员草稿记住编辑时的通道，重画、重开或迟到回填都不能改投', () => {
+  const disk = storage();
+  const store = drafts.createStore(disk);
+  store.capture('a', input('给聊天室'), 'room');
+  store.capture('a', input('给聊天室'));
+  const reopened = drafts.createStore(disk);
+  assert.equal(reopened.get('a').channel, 'room');
+  const sent = reopened.take('a');
+  reopened.restore('a', sent);
+  assert.equal(reopened.get('a').channel, 'room');
+  reopened.capture('a', input('给对话'), 'conversation');
+  reopened.restore('a', sent);
+  assert.equal(reopened.get('a').channel, 'mixed');
+  reopened.capture('a', input('改好后发送'), 'conversation');
+  assert.equal(reopened.get('a').channel, 'conversation');
+  reopened.capture('a', input(''), 'conversation');
+  assert.equal(reopened.get('a').channel, undefined);
+});

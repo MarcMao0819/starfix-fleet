@@ -141,7 +141,9 @@ SCRIPT_FILES=(
   usage/api_ledger.py
   usage/api_meter.py
   usage/api_proxy.py
+  usage/api_runtime.py
   usage/api_seats.py
+  usage/api_settings.py
   usage/quota.py
   usage/tokens.py
   steward/_fleet_paths.py
@@ -274,18 +276,21 @@ for bundle in "$BIN_DIR"/*.bundle; do
   fi
 done
 
+source "$MAC_DIR/scripts/release-names.sh"
+VERSION="$(cat "$ROOT/VERSION")"
 BUILD_NUM="$(git -C "$ROOT" rev-list --count HEAD)"
 COMMIT="$(git -C "$ROOT" rev-parse --short HEAD)"
 BUILT_AT="$(TZ=Asia/Singapore date +%Y-%m-%dT%H:%M:%S%z)"
-if ! [[ "$BUILD_NUM" =~ ^[0-9]+$ ]] || [ -z "$COMMIT" ] || [ -z "$BUILT_AT" ]; then
+release_names "$VERSION" "$BUILD_NUM"
+if [ -z "$COMMIT" ] || [ -z "$BUILT_AT" ]; then
   echo "读不到版本号，没法打包。" >&2
   exit 1
 fi
-python3 - "$CONTENTS_DIR/Info.plist" "$BUILD_NUM" "$COMMIT" "$BUILT_AT" "${FLEET_UPDATE_URL:-}" <<'PY'
+python3 - "$CONTENTS_DIR/Info.plist" "$VERSION" "$BUILD_NUM" "$COMMIT" "$BUILT_AT" "${FLEET_UPDATE_URL:-}" <<'PY'
 import plistlib
 import sys
 
-path, build, commit, built_at, update = sys.argv[1:]
+path, version, build, commit, built_at, update = sys.argv[1:]
 info = {
     "CFBundleDevelopmentRegion": "zh_CN",
     "CFBundleDisplayName": "Starfix",
@@ -295,7 +300,7 @@ info = {
     "CFBundleInfoDictionaryVersion": "6.0",
     "CFBundleName": "Starfix",
     "CFBundlePackageType": "APPL",
-    "CFBundleShortVersionString": "0.1.0",
+    "CFBundleShortVersionString": version,
     "CFBundleVersion": build,
     "FleetCommit": commit,
     "FleetBuiltAt": built_at,
@@ -329,16 +334,16 @@ else
 fi
 codesign --force --deep --timestamp=none --sign "$signer" "$APP_DIR"
 codesign --verify --deep --strict "$APP_DIR"
-ditto -c -k --keepParent "$APP_DIR" "$STAGE/Starfix.zip"
+ditto -c -k --keepParent "$APP_DIR" "$STAGE/$RELEASE_STEM.zip"
 
 DMG_ROOT="$STAGE/dmg"
 mkdir "$DMG_ROOT"
 bash "$MAC_DIR/scripts/installer/build-pkg.sh" "$APP_DIR" "$STAGE/pkg" "$DMG_ROOT"
-hdiutil create -fs HFS+ -format UDZO -volname Starfix -srcfolder "$DMG_ROOT" "$STAGE/Starfix.dmg"
+hdiutil create -fs HFS+ -format UDZO -volname Starfix -srcfolder "$DMG_ROOT" "$STAGE/$RELEASE_STEM.dmg"
 
 rm -rf "$OUTPUT/Starfix.app" "$OUTPUT/Fleet.app" "$OUTPUT/Fleet.zip" "$OUTPUT/Fleet.dmg"
 mv "$APP_DIR" "$OUTPUT/Starfix.app"
-mv -f "$STAGE/Starfix.zip" "$STAGE/Starfix.dmg" "$OUTPUT/"
+mv -f "$STAGE/$RELEASE_STEM.zip" "$STAGE/$RELEASE_STEM.dmg" "$OUTPUT/"
 python3 - "$OUTPUT/Starfix.app" <<'PY'
 import os
 import re
@@ -363,5 +368,5 @@ if hits:
     sys.exit(1)
 PY
 echo "BUILT $OUTPUT/Starfix.app"
-echo "ZIP $OUTPUT/Starfix.zip"
-echo "DMG $OUTPUT/Starfix.dmg"
+echo "ZIP $OUTPUT/$RELEASE_STEM.zip"
+echo "DMG $OUTPUT/$RELEASE_STEM.dmg"

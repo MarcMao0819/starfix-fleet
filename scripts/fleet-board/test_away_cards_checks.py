@@ -20,6 +20,56 @@ import matters
 from test_away_cards import FLEET_MATTER, ROSTER, AwayCardsCase, board_answer
 
 
+class CrewAnswers(AwayCardsCase):
+    def set_crew(self, captain):
+        roster = dict(ROSTER, lead=dict(role='captain', backend='tmux'))
+        roster['line-a'] = dict(roster['line-a'], role='crew', captain=captain)
+        self.cards.roster = lambda: roster
+        return roster
+
+    def test_existing_question_keeps_its_author_but_only_the_captain_gets_the_answer(self):
+        qid = self.open_card()
+        roster = self.set_crew('lead')
+        self.click(qid, 1)
+        self.run_pass()
+        self.run_pass()
+        self.assertEqual(self.delivered, [('lead', '【负责人答】选哪个方案 → 乙')])
+        question, = matters.snapshot(self.home, roster, self.clock())['questions']
+        self.assertEqual(question['member'], 'line-a')
+        self.assertEqual(question['answer']['targets'], {'lead': 'delivered'})
+        self.assertFalse((self.home / 'captain-secretary/inbox-cc').exists())
+
+    def test_no_registered_captain_keeps_answer_on_board(self):
+        qid = self.open_card()
+        roster = self.set_crew('gone')
+        self.click(qid, 0)
+        self.run_pass()
+        self.assertEqual(self.delivered, [])
+        question, = matters.snapshot(self.home, roster, self.clock())['questions']
+        self.assertEqual(question['answer']['text'], '甲')
+        self.assertEqual(question['answer']['targets'], {})
+        self.assertFalse((self.home / 'captain-secretary/inbox-cc').exists())
+
+    def test_failed_captain_delivery_does_not_fall_back_to_secretary(self):
+        qid = self.open_card()
+        self.set_crew('lead')
+        self.word = 'FAILED'
+        self.click(qid, 1)
+        self.run_pass()
+        self.assertEqual([key for key, _ in self.delivered], ['lead'])
+
+    def test_existing_private_question_goes_only_to_captain(self):
+        ident = ac.private_append(self.home, 'line-a', 'sample', dict(title='核哪批', options=['甲', '乙']))
+        qid = ac.PRIVATE_PREFIX + 'line-a/' + ident
+        self.set_crew('lead')
+        self.run_pass()
+        self.click(qid, 0)
+        self.run_pass()
+        self.assertEqual(self.delivered, [('lead', '【负责人答·私题】核哪批 → 甲')])
+        self.assertEqual(self.owner_rows(), [])
+        self.assertEqual(self.state()['cards'][qid]['pick']['receipts'], {'lead': 'delivered'})
+
+
 class ConfigPython(AwayCardsCase):
     def ask_private(self, title):
         args = argparse.Namespace(command='提题', id=None, title=title, option=['甲', '乙'], detail='', recommend='',

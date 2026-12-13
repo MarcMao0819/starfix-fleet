@@ -1631,10 +1631,10 @@ def record(home, backend, target, cli, text, source="", ident=None, now=None, st
         stamp = int(raw_at) if raw_at.isascii() and raw_at.isdigit() and int(raw_at) > 0 else time.time_ns()
     else:
         stamp = now
-    room = room_delivery(source, ident)
     prepared = json.loads(os.environ.get("FLEET_SEND_PREPARED") or "{}") if outcome is not None else {}
     context = json.loads(os.environ.get("FLEET_RECEIPT_CONTEXT") or "{}")
     ident = prepared.get("id") or ident or context.get("lookupId")
+    room = room_delivery(source, ident, text)
     if not SAFE_ID.fullmatch(ident or ""):
         ident = f"q-{stamp // 1_000_000:x}-{os.getpid():x}"
     mark = None
@@ -1711,9 +1711,9 @@ def record(home, backend, target, cli, text, source="", ident=None, now=None, st
     return ident
 
 
-def desktop_status(home, backend, target, ident, status, *, initial=None):
+def desktop_status(home, backend, target, ident, status, *, initial=None, reason=None):
     """Mirror the provider's receipt without changing its native queue or recall."""
-    if status not in ("queued", "delivered", "unconfirmed", "recalled") or not SAFE_ID.fullmatch(ident or ""):
+    if status not in ("queued", "delivered", "unconfirmed", "recalled", "failed") or not SAFE_ID.fullmatch(ident or ""):
         return
     if initial is None and not (Path(home) / ".send-queue" / (ident + ".json")).is_file():
         return
@@ -1726,15 +1726,19 @@ def desktop_status(home, backend, target, ident, status, *, initial=None):
             stamp = time.time_ns()
             row = dict(id=ident, backend=backend, target=target, text=text, source=source,
                        recipientKey=member, at=stamp, stage=status, status=status,
-                       evidence="desktop", room=room_delivery(source, os.environ.get("FLEET_DELIVERY_ID")), position=None,
+                       evidence="desktop", room=room_delivery(source, ident, text), position=None,
                        attempts=[{"at": stamp, "id": uuid.uuid4().hex, "result": status}])
             if status == "queued":
                 row["queue"] = "cli"
+            if reason:
+                row["reason"] = str(reason)
             save(home, row)
             send_feed.note(home, id=ident, status=status, source=source, to=member,
                            **send_feed.stage_fields(row))
         elif (current.get("backend"), current.get("target"), current.get("status")) == (backend, target, "queued"):
             if status != "queued":
+                if reason:
+                    current["reason"] = str(reason)
                 _note_status(home, current, status, [None])
 
 
@@ -2404,6 +2408,8 @@ def _member_endpoint(key, member):
     backend = member.get("backend") or ("iterm" if member.get("iterm") else None)
     if backend == "iterm":
         target = member.get("iterm") or key
+    elif backend == "gemini-desktop":
+        target = member.get("agent_session") or key
     else:
         target = member.get("session") or key
     return backend, target
@@ -2441,6 +2447,25 @@ def _current_for_departing(home, row):
             return {"member": row.get("recipientKey") or ""}
 
 
+def _settle_departing_gemini_row(home, row):
+    """Sync already-settled Gemini receipts; never force still-queued or unreadable items to failed."""
+    backend = row.get("backend") or ""
+    target = row.get("target") or ""
+    ident = row.get("id") or ""
+    from sessions import gemini_desktop
+    live = gemini_desktop.receipt(home, target, ident)
+    if isinstance(live, dict):
+        live_status = live.get("status")
+        if live_status in ("delivered", "recalled"):
+            desktop_status(home, backend, target, ident, live_status)
+            return True
+        if live_status == "failed":
+            reason = str(live.get("error") or live.get("note") or gemini_desktop.MCP_SESSION_CLEARED_ERROR)
+            desktop_status(home, backend, target, ident, "failed", reason=reason)
+            return True
+    return False
+
+
 def settle_departing_member(home, key, member):
     """Settle this member's queued receipts before the roster row is deleted.
 
@@ -2455,8 +2480,12 @@ def settle_departing_member(home, key, member):
     failed = False
     for row in rows:
         try:
-            settle_absent(home, row, _current_for_departing(home, row),
-                          reason="terminal-and-member-gone", member=member)
+            if row.get("backend") == "gemini-desktop":
+                if not _settle_departing_gemini_row(home, row):
+                    failed = True
+            else:
+                settle_absent(home, row, _current_for_departing(home, row),
+                              reason="terminal-and-member-gone", member=member)
         except Exception:
             failed = True
     return not failed

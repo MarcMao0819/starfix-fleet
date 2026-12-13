@@ -6,6 +6,8 @@ from pathlib import Path
 
 HEADER = re.compile(r"^\s*>_ Session status\s+v\d+\.\d+\.\d+\s*$", re.M)
 TABS = re.compile(r"^\s*Overview +Configuration +Session\s*$", re.M)
+# A fresh signed-in session can show account usage before it has token usage.
+OVERVIEW_USAGE = {"Token usage", "Limits", "Context window", "Weekly limit", "Credits"}
 FOOTER = re.compile(r"←/→ tabs · ↑/↓/j/k select · c copy all(?: · u usage settings)? · esc close")
 SESSION_ID = r"[\da-fA-F]{8}(?:-[\da-fA-F]{4}){3}-[\da-fA-F]{12}"
 
@@ -46,7 +48,7 @@ def panel(screen):
             return "session", sid.lower()
     elif {"Directory", "Permissions"} <= fields.keys():
         return "configuration", ""
-    elif "Model" in fields and {"Token usage", "Limits", "Context window"}.intersection(fields):
+    elif "Model" in fields and OVERVIEW_USAGE.intersection(fields):
         return "overview", ""
     return "", ""
 

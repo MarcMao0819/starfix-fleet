@@ -10,6 +10,7 @@ import os
 import select
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -18,7 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from bisect import bisect_right
 from datetime import datetime
 from http.server import ThreadingHTTPServer as _ThreadingHTTPServer
-from threading import BoundedSemaphore, Lock, Thread, local
+from threading import BoundedSemaphore, Event, Lock, Thread, local
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -124,7 +125,7 @@ def handoff_meter(target):
         meter['estimated'] = used_percentage is None or target.get('estimated') is True
     elif isinstance(target.get('estimated'), bool):
         meter['estimated'] = target['estimated']
-    for key in ('swap_mode', 'own_line'):
+    for key in ('swap_mode', 'own_line', 'window_unknown', 'window_conflict'):
         if isinstance(target.get(key), bool):
             meter[key] = target[key]
     for key in ('vendor', 'roster_vendor'):
@@ -275,7 +276,7 @@ def apply_handoff_status(members, table, path, now, fallback=None):
         if target is None:
             member['handoff_status'] = 'unwatched'
             continue
-        member['handoff_status'] = 'watching'
+        member['handoff_status'] = 'window_unknown' if target.get('window_unknown') is True else 'watching'
         member['handoff_meter'] = handoff_meter(target)
     return names
 
@@ -291,6 +292,28 @@ def should_start_quota_alerts(paths):
     """Every board, the sample included, runs the quota alert thread; the switch in Settings is read
     on every pass, so turning the alerts off empties ``active`` without a restart."""
     return bool(paths)
+
+
+GEMINI_DRAIN_SECONDS = 30.0
+
+
+def should_start_gemini_drain(paths, env=None):
+    """A live board drains queued Gemini background messages; demo, test instances and the opt-out never do."""
+    source = os.environ if env is None else env
+    if not paths or paths.get('demo') or source.get('STARFIX_GEMINI_NO_AUTO_DRAIN'):
+        return False
+    from sessions import isolation_guard as sessions_guard
+    return not sessions_guard.is_test_isolated(env=source)
+
+
+def run_gemini_drain(root, stop, interval=GEMINI_DRAIN_SECONDS):
+    """Every `interval` seconds deliver queued Gemini messages, so nobody needs the member page open."""
+    from sessions import gemini_desktop
+    while not stop.wait(interval):
+        try:
+            gemini_desktop.drain_pending_queues(root)
+        except Exception as error:  # the thread must outlive any single pass
+            print('gemini-ax-drain: %s: %s' % (type(error).__name__, error), file=sys.stderr, flush=True)
 
 
 def steward_data_dir_notice(paths):
@@ -687,7 +710,7 @@ def transcript_worker_main():
             response = {'ok': True, 'payload': payload}
         except ValueError as error:
             response = {'ok': False, 'error': str(error)}
-        except (OSError, TypeError, KeyError, json.JSONDecodeError):
+        except (OSError, TypeError, KeyError, sqlite3.Error, RuntimeError):
             response = {'ok': False, 'error': '会话记录暂时读不了'}
         sys.stdout.write(json.dumps(response, ensure_ascii=False) + '\n')
         sys.stdout.flush()
@@ -828,7 +851,8 @@ def notify_secretary(root, key, row, message, *, raw=False, source="case-propose
                                        source, registered_vendor(row))
         elif isinstance(backend, str) and backend.endswith("-desktop"):
             from sessions.desktops import dispatch
-            word = dispatch(root, backend[:-8], row.get("agent_session"), message, uuid.uuid4().hex).upper()
+            word = dispatch(root, backend[:-8], row.get("agent_session"), message, uuid.uuid4().hex,
+                            allow_board_relay=False).upper()
         else:
             return "failed"
     except (OSError, ValueError, subprocess.SubprocessError, RuntimeError) as error:
@@ -1290,7 +1314,9 @@ class Handler(BoardTransport):
             host_send.attach_host_members(payload, table)
         payload['delivery'] = host_send.delivery_mode()
         # The same reading a pushed update is compared against; left out when it cannot be read.
-        build = host_send.installed_build()
+        build, version = host_send.installed_release()
+        if version:
+            payload['app_version'] = version
         if build is not None:
             payload['version'] = build
         self._send_json_body(payload)
@@ -1402,6 +1428,7 @@ def main(argv=None):
 
     previous_signal = signal.signal(signal.SIGTERM, stop)
     exit_watch = None
+    gemini_drain_stop = Event()
     try:
         # The app hands over the owner capability on stdin; it never reaches a file.
         token, reason = owner_stdin.receive(owner_switch)
@@ -1417,6 +1444,9 @@ def main(argv=None):
             if not paths["demo"]:
                 exit_watch = LaunchdExitWatch(paths["root"], lambda message: notify_mass_exit(paths, message))
                 exit_watch.start()
+            if should_start_gemini_drain(paths):
+                Thread(target=run_gemini_drain, args=(paths["root"], gemini_drain_stop), daemon=True,
+                       name="gemini-ax-drain").start()
             if args.parent_pid:
                 def watch_owner():
                     while os.getppid() == args.parent_pid:
@@ -1441,6 +1471,7 @@ def main(argv=None):
             confirmations.close()
         if exit_watch is not None:
             exit_watch.close()
+        gemini_drain_stop.set()
         _iterm_tabs.close()
         if getattr(Handler, 'steward', None):
             Handler.steward.close()

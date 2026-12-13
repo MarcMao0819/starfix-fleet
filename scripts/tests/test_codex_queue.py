@@ -46,6 +46,8 @@ def terminal(root, path):
     "tab to queue message" shows under any draft until root/hint-seconds after ready, then the normal
     footer; Enter submits at once."""
     draft, queued, submitted, held = "", [], 0, False
+    if (root / "draft").exists():
+        draft = (root / "draft").read_text()
     mode = (root / "mode").read_text().strip() if (root / "mode").exists() else "working"
     counts = dict(enters=0, submits=0, queued=0, backspaces=0)
     hint_until, hint_over = float("inf"), False
@@ -313,6 +315,7 @@ class CodexQueue(unittest.TestCase):
                 emit(out, {"from": "负责人", "to": "测试成员", "deliveryId": ident, "recipientKey": "pilot",
                            "text": "（这家不支持插话，做完这一步才看到）" + ident})
         self.assertTrue(send("old", "old").stdout.startswith("QUEUED "))
+        self.assertEqual(self.counts(), dict(queued=3, submits=3))
         (self.root / "drain").touch()
         wait(lambda: not (self.root / "drain").exists())
         service = MemberTranscript(dict(root=self.root, fleet_table=self.table))
@@ -380,6 +383,33 @@ class CodexQueue(unittest.TestCase):
     def send(self, ident, body):
         return subprocess.run(["bash", SCRIPTS / "send-to-tmux.sh", "--codex", "term", body, body],
                               env=dict(os.environ, FLEET_DELIVERY_ID=ident), text=True, capture_output=True, timeout=40)
+
+    def test_real_terminal_idle_enters_once_and_claims_both_records(self):
+        path = self.real_terminal(mode="idle", **{"hint-seconds": "0"})
+        self.wait(lambda: (self.root / "ready").exists())
+        sent = self.send("idle", "空闲直投")
+        self.assertEqual((sent.returncode, sent.stdout.strip()), (0, "DELIVERED cli=codex"), sent.stderr)
+        self.assertEqual(self.counts(), dict(enters=1, submits=1))
+        self.assertEqual(recall.confirm("idle", home=self.root), "delivered")
+        mark = recall.load(self.root, "idle")["position"]
+        lines = path.read_bytes().splitlines(keepends=True)
+        self.assertEqual(mark["codexOffsets"], [len(lines[0]), len(lines[0]) + len(lines[1])])
+        self.assertEqual([codex_queue.codex_user_input(json.loads(line)) for line in lines[1:]],
+                         ["空闲直投", "空闲直投"])
+
+    def test_real_terminal_keeps_existing_draft(self):
+        path = self.real_terminal(mode="idle", draft="还没写完", **{"hint-seconds": "0"})
+        self.wait(lambda: (self.root / "ready").exists())
+        before = path.read_bytes()
+        with patch.dict(os.environ, FLEET_SEND_WAIT="1"):
+            sent = self.send("draft", "不能覆盖草稿")
+        self.assertEqual(sent.returncode, 2, sent.stdout)
+        self.assertIn("COMPOSER_BUSY_ABORT", sent.stdout)
+        self.assertEqual(self.counts(), {})
+        self.assertEqual(path.read_bytes(), before)
+        screen = subprocess.check_output([*self.tmux, "capture-pane", "-p", "-t", "term"], text=True)
+        self.assertIn("还没写完", screen)
+        self.assertNotIn("不能覆盖草稿", screen)
 
     def test_real_terminal_enter_under_startup_footer_is_held_and_delivers_once(self):
         # ① a just-started Codex still shows "Waiting for startup · esc cancel" when the first sentence is

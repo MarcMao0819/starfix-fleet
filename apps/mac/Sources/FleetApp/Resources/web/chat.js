@@ -1377,6 +1377,11 @@ function paintUntracked(tag, item, lang) {
   render();
 }
 
+function deliveryStillOpen(item) {
+  if (['queued', 'written', 'unconfirmed'].includes(item?.deliveryStage)) return true;
+  return ['pending-local', 'queued', 'queued-local', 'queued-wait', 'queue-failed', 'untracked', 'recalled'].includes(item?.deliveryStatus);
+}
+
 // 聊天室那句会原样出现在成员会话里，抬头是「【负责人·聊天室】」，末行带着这次的投递号。
 // 按这个号配对。不按正文认：同文的直投（撤回、写入失败）必须照旧留在对话页。
 function roomReplayId(text) {
@@ -1397,11 +1402,14 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
   const ordinary = new Map();
   const pendingCounts = new Map();
   const tracked = new Map();
+  const staged = new Map();
   const known = new Set();
   const livePendingIds = new Set();
   const roomIds = new Set();
   for (const item of pending || []) {
-    if (item?.id && roomEcho(item)) roomIds.add(String(item.id));
+    if (!item?.id) continue;
+    if (roomEcho(item)) roomIds.add(String(item.id));
+    else if (pendingTextKey(item.text)) livePendingIds.add(String(item.id));
   }
   const replayIds = new Set();
   for (const entry of state.entries) {
@@ -1415,37 +1423,6 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
     const id = String(item?.deliveryId || item?.id || '');
     return roomIds.has(id) || replayIds.has(id);
   };
-  for (const item of deliveries) {
-    if (!item?.deliveryId || echoed(item)) continue;
-    known.add(item.deliveryId);
-    if (['pending-local', 'queued', 'queued-local', 'queued-wait', 'queue-failed', 'untracked', 'recalled'].includes(item.deliveryStatus)) {
-      tracked.set(item.deliveryId, item);
-    }
-  }
-  for (const item of pending || []) {
-    if (roomEcho(item)) continue;
-    const text = String(item?.text || '');
-    const key = pendingTextKey(text);
-    if (!key || !item.id) continue;
-    livePendingIds.add(String(item.id));
-    if (recipientKey && item.status === 'untracked' &&
-        (!known.has(item.id) || ['pending-local','queued','queued-wait','untracked'].includes(tracked.get(item.id)?.deliveryStatus))) {
-      const prev = tracked.get(item.id);
-      tracked.set(item.id, { ...(prev || {}), deliveryId: item.id, recipientKey, text, originalText: text, deliveryStatus: 'untracked' });
-      continue;
-    }
-    if (known.has(item.id)) {
-      const row = tracked.get(item.id);
-      if (row && item.status === 'failed') tracked.set(item.id, { ...row, deliveryStatus: 'queue-failed' });
-      continue;
-    }
-    if (item.status === 'failed') {
-      tracked.set(item.id, { deliveryId: item.id, recipientKey, text, originalText: text, deliveryStatus: 'queue-failed' });
-      continue;
-    }
-    ordinary.set(String(item.id), { text, key, at: item.at, untracked: item.status === 'untracked' });
-  }
-  for (const { key } of ordinary.values()) pendingCounts.set(key, (pendingCounts.get(key) || 0) + 1);
   let lastSegIndex = -1;
   for (let i = state.entries.length - 1; i >= 0; i--) {
     if (isSegmentNode(state.entries[i]?.node)) { lastSegIndex = i; break; }
@@ -1462,21 +1439,70 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
     if (earliestRealMs == null || entry.timeMs < earliestRealMs) earliestRealMs = entry.timeMs;
   }
   const hasUnloadedEarlier = lastSegIndex < 0 && (Boolean(state.before) || state.older.length > 0);
-  function shouldSkipHistoricalTracked(item, itemMs) {
-    if (itemMs == null || livePendingIds.has(String(item.deliveryId || ''))) return false;
-    if (!['recalled', 'queue-failed', 'untracked'].includes(item.deliveryStatus)) return false;
-    if (dismissalStates.has(JSON.stringify([item.recipientKey, item.deliveryId]))) return false;
+  function shouldSkipHistoricalTracked(item) {
+    const itemMs = parseTimeMs(item.at ?? item.time ?? item.ts);
+    if (itemMs == null || livePendingIds.has(String(item.deliveryId))) return false;
+    if (item.deliveryStatus === 'untracked' && dismissalStates.has(JSON.stringify([item.recipientKey, item.deliveryId]))) return false;
     if (segmentStartMs != null && itemMs < segmentStartMs - 2000) return true;
-    if (lastSegIndex >= 0 && earliestRealMs != null && itemMs < earliestRealMs - 2000) return true;
-    if (hasUnloadedEarlier && earliestRealMs != null && itemMs < earliestRealMs - 2000) return true;
-    return false;
+    return (lastSegIndex >= 0 || hasUnloadedEarlier) && earliestRealMs != null && itemMs < earliestRealMs - 2000;
+  }
+  for (const item of deliveries) {
+    if (!item?.deliveryId || echoed(item) || shouldSkipHistoricalTracked(item)) continue;
+    known.add(item.deliveryId);
+    if (item.deliveryStage) staged.set(item.deliveryId, item);
+    if (deliveryStillOpen(item)) tracked.set(item.deliveryId, item);
+  }
+  function overrideQueueStatus(id, row, deliveryStatus) {
+    const { deliveryStage, deliveryEvidence, deliveryQueue, ...rest } = row;
+    staged.delete(id);
+    tracked.set(id, { ...rest, deliveryStatus });
+  }
+  for (const item of pending || []) {
+    if (roomEcho(item)) continue;
+    const text = String(item?.text || '');
+    const key = pendingTextKey(text);
+    if (!key || !item.id) continue;
+    if (recipientKey && item.status === 'untracked' &&
+        (!known.has(item.id) || ['pending-local','queued','queued-wait','untracked'].includes(tracked.get(item.id)?.deliveryStatus))) {
+      const prev = tracked.get(item.id);
+      overrideQueueStatus(item.id, { ...prev, deliveryId: item.id, recipientKey, text, originalText: text }, 'untracked');
+      continue;
+    }
+    if (known.has(item.id)) {
+      const row = tracked.get(item.id);
+      if (row && item.status === 'failed') overrideQueueStatus(item.id, row, 'queue-failed');
+      continue;
+    }
+    if (item.status === 'failed') {
+      tracked.set(item.id, { deliveryId: item.id, recipientKey, text, originalText: text, deliveryStatus: 'queue-failed' });
+      continue;
+    }
+    ordinary.set(String(item.id), { text, key, at: item.at, untracked: item.status === 'untracked' });
+  }
+  for (const { key } of ordinary.values()) pendingCounts.set(key, (pendingCounts.get(key) || 0) + 1);
+  // 已送达只参与直投脚注的唯一性判断，不挤占普通排队的名额。
+  const deliveredCounts = new Map();
+  const stageKeys = new Map();
+  for (const [id, item] of staged) {
+    const key = pendingTextKey(item.text);
+    if (!key) continue;
+    const counts = item.deliveryStage === 'delivered' ? deliveredCounts : pendingCounts;
+    counts.set(key, (counts.get(key) || 0) + 1);
+    if (item.deliveryStage !== 'queued') stageKeys.set(id, key);
   }
   const rows = messageRows(state);
   const native = new Map();
+  const latestInput = new Map();
+  const placeholders = new Set();
   for (const row of rows) {
-    if (row.dataset.placeholder || row.dataset.deliveryId || !row.className.split(' ').includes('chat-user')) continue;
+    if (row.dataset.placeholder) { placeholders.add(row.dataset.messageId); continue; }
+    if (!row.className.split(' ').includes('chat-user')) continue;
     const key = pendingTextKey(row.dataset.text);
-    if (pendingCounts.has(key)) native.set(key, native.has(key) ? null : row);
+    if (!pendingCounts.has(key) && !deliveredCounts.has(key)) continue;
+    native.set(key, native.has(key) ? null : row);
+    const message = state.raw.get(row.dataset.messageId);
+    const inputMs = parseTimeMs(message?.time ?? message?.at ?? message?.ts);
+    latestInput.set(key, Math.max(latestInput.get(key) || 0, inputMs || 0));
   }
   const attached = new Map();
   for (const [id, item] of ordinary) {
@@ -1485,15 +1511,42 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
     attached.set(row, item);
     ordinary.delete(id);
   }
+  const nativeStages = new Map();
+  for (const [id, key] of stageKeys) {
+    const item = staged.get(id);
+    const sentMs = parseTimeMs(item.at ?? item.time ?? item.ts);
+    const inputMs = latestInput.get(key);
+    const earlier = inputMs > 0 && sentMs != null && inputMs < sentMs - 2000;
+    // 送达先于落盘时只留已有占位。同文多行不能认领，但有一行时间相符就要撤占位。
+    if (item.deliveryStage === 'delivered' && placeholders.has(id) && (!native.has(key) || earlier)) {
+      tracked.set(id, item);
+    }
+    const row = native.get(key);
+    const count = (pendingCounts.get(key) || 0) + (deliveredCounts.get(key) || 0);
+    if (!row || count !== 1 || tagNamed(state, row, 'chat-delivered')) continue;
+    if (earlier || (inputMs > 0 && sentMs == null)) continue;
+    nativeStages.set(row, item);
+    // 原生行接过脚注后，下面照常清掉同号占位。原生行本身始终由会话记录管理。
+    tracked.delete(id);
+    staged.delete(id);
+  }
 
   let reordered = false;
   let timeChanged = false;
   for (const row of rows) {
     const id = row.dataset.messageId;
-    if (row.dataset.deliveryId || (row.dataset.placeholder && tracked.has(id))) {
+    if (nativeStages.has(row)) {
+      paintTracked(row, nativeStages.get(row));
+      continue;
+    }
+    if (!row.dataset.placeholder && row.dataset.deliveryId) {
+      delete row.dataset.deliveryId;
+      dropClass(state, row, 'delivery-tag');
+    }
+    if (row.dataset.placeholder && (row.dataset.deliveryId || tracked.has(id))) {
       const item = tracked.get(id);
       const itemMs = item ? parseTimeMs(item.at ?? item.time ?? item.ts) : null;
-      if (item && !shouldSkipHistoricalTracked(item, itemMs)) {
+      if (item) {
         paintTracked(row, item);
         const entry = state.entries.find((e) => e.node === row);
         if (entry && itemMs != null) {
@@ -1502,7 +1555,6 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
         }
         tracked.delete(id);
       } else {
-        if (item) tracked.delete(id);
         detach(row, state.items);
         dropEntry(state, row);
         state.seen.delete(id);
@@ -1577,8 +1629,6 @@ export function syncPending(el, pending, lang = 'zh', deliveries = [], paintDeli
   for (const item of tracked.values()) {
     if (state.seen.has(item.deliveryId)) continue;
     const itemTime = item.at ?? item.time ?? item.ts;
-    const itemMs = parseTimeMs(itemTime);
-    if (shouldSkipHistoricalTracked(item, itemMs)) continue;
     paintTracked(addPlaceholder(item.deliveryId, item.text, itemTime), item);
   }
   for (const [id, item] of ordinary) {

@@ -35,7 +35,7 @@ async function isolationCase(seed, stepLimit = Infinity) {
   dirs.push(world.dir);
   const storage = new Map();
   let h = mountRoom({board, storage});
-  const typed = new Map(), scrollLeft = new Map();
+  const typed = new Map();
   let current = null;
   const trace = [];
   const steps = Math.min(random.int(6, 14), stepLimit);
@@ -67,7 +67,6 @@ async function isolationCase(seed, stepLimit = Infinity) {
         if (current) {
           if (random.chance(0.6)) { const text = `草稿-${current}-${index}`; typed.set(current, text); h.type(text); }
           if (random.chance(0.6)) h.log().scrollTop = random.int(0, 400);
-          scrollLeft.set(current, {saved: h.log().scrollTop, most: Math.max(0, h.log().scrollHeight - h.log().clientHeight)});
         }
         current = random.pick(world.enabled()).key;
         h.room.sync(world.members().find(member => member.key === current), h.host);
@@ -95,7 +94,6 @@ async function isolationCase(seed, stepLimit = Infinity) {
         h.dispose();
         h = mountRoom({board, storage});
         typed.clear();
-        scrollLeft.clear();
         if (current) h.room.sync(world.members().find(member => member.key === current), h.host);
       } else if (kind === 'tabs' && current && world.enabled().some(member => member.key === current)) {
         const tabs = h.host.all('owner-room-tabs')[0];
@@ -290,4 +288,37 @@ test(`B 送达标记不消失：${CASES} 组发出→排队→送达/失败→�
     }
   }
   assert.deepEqual(failures, [], `B 性质失败 ${failures.length} 组：\n${failures.join('\n\n')}`);
+});
+
+test('夹具 tick：同一拍里前一个超时 clearTimeout 掉的后一个超时不再执行', async () => {
+  const h = mountRoom({board, storage: new Map()});
+  try {
+    let aRuns = 0, bRuns = 0;
+    const idA = 1001, idB = 1002;
+    h.timeouts.set(idA, {ms: 100, fn: () => { aRuns += 1; h.timeouts.delete(idB); }});
+    h.timeouts.set(idB, {ms: 100, fn: () => { bRuns += 1; }});
+    await h.tick(100);
+    assert.equal(aRuns, 1);
+    assert.equal(bRuns, 0);
+  } finally {
+    h.dispose();
+  }
+});
+
+test('夹具 tick：同一周期里前一个周期定时器 clearInterval 掉的后一个不再执行', async () => {
+  const h = mountRoom({board, storage: new Map()});
+  try {
+    let cRuns = 0, dRuns = 0;
+    const idC = 2001, idD = 2002;
+    h.timers.set(idC, {ms: 500, fn: () => { cRuns += 1; h.timers.delete(idD); }});
+    h.timers.set(idD, {ms: 500, fn: () => { dRuns += 1; }});
+    await h.tick(500);
+    assert.equal(cRuns, 1);
+    assert.equal(dRuns, 0);
+    await h.tick(500);
+    assert.equal(cRuns, 2);
+    assert.equal(dRuns, 0);
+  } finally {
+    h.dispose();
+  }
 });

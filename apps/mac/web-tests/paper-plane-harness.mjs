@@ -141,7 +141,7 @@ export function rig(page, extra = {}) {
   return { planes, anchor, sendBtn, input, log, rules };
 }
 
-// 起飞一架排队中的：绕起来。能不能拽看宿主，默认能。
+// 起飞一架排队中的：落位后停住。能不能拽看宿主，默认能。
 export async function queued(r, page, id, text = LONG, info = {}, grab = 'yes') {
   assert.equal(r.planes.launch(id, { anchor: r.anchor, from: r.sendBtn, home: r.input, to: 'crew-a', text, cursor: '', ...info }), true);
   r.planes.status(id, 'queued');
@@ -151,6 +151,8 @@ export async function queued(r, page, id, text = LONG, info = {}, grab = 'yes') 
   assert.ok(el, '画出来了');
   assert.equal(el.dataset.phase, 'queued');
   assert.equal(el.dataset.grab, grab);
-  assert.ok(r.planes.stats().running >= 1, '排队的一直绕（PLANEQ 不动）');
+  assert.equal(r.planes.stats().running, 0, '排队的停住，不绕');
+  assert.equal(el.classList.contains('is-parked'), true, '同一个图标停住');
+  assert.equal(el.classList.contains('is-pending'), false, '排队本身不闪');
   return el;
 }

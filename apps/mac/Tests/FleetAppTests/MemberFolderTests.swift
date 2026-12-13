@@ -80,13 +80,24 @@ struct MemberFolderTests {
         var loaded = false
         bridge.onPageLoaded = { loaded = true }
         bridge.loadPage(named: "client.html")
-        let loadLimit = Date().addingTimeInterval(10)
-        while !loaded && Date() < loadLimit { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(loaded)
+        try #require(try await AppTestWait.until { loaded })
+
+        func waitForPicker() async throws {
+            try #require(try await AppTestWait.until { finishPick != nil })
+        }
+
+        func waitForDisplay(_ ready: (Shown) -> Bool) async throws -> Shown {
+            var state: Shown?
+            try #require(try await AppTestWait.until {
+                let current = try await shown(web)
+                state = current
+                return ready(current)
+            })
+            return try #require(state)
+        }
 
         _ = try await web.evaluateJavaScript("FleetClient.openMember({key:'gem', name:'Gemini 舰长'}); true")
-        try await Task.sleep(for: .milliseconds(100))
-        let initial = try await shown(web)
+        let initial = try await waitForDisplay { $0.hasCwd && !$0.disabled && $0.text.contains(oldFolder.path) }
         #expect(!initial.menuHidden && initial.hasCwd && !initial.actionHidden && !initial.disabled)
         #expect(initial.text.contains("工作文件夹：") && initial.text.contains(oldFolder.path))
         #expect(initial.note == "Gemini 自己能不能读写这个文件夹，要在 Gemini 设置里连接这个文件夹（或它的上层文件夹）")
@@ -94,57 +105,32 @@ struct MemberFolderTests {
 
         // 选了新文件夹：等原生这边存完，页面和清单都换成新路径。
         _ = try await web.evaluateJavaScript("document.getElementById('terminalCwdAction').click(); true")
-        let pickLimit = Date().addingTimeInterval(5)
-        while finishPick == nil && Date() < pickLimit { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(finishPick != nil)
+        try await waitForPicker()
         #expect(pickCount == 1)
         let saving = try await shown(web)
         #expect(saving.disabled && saving.text.contains("正在保存…"))
         finishPick?(newFolder)
         finishPick = nil
-        let saveLimit = Date().addingTimeInterval(5)
-        while folder(of: "gem", in: env) != newFolder.path && Date() < saveLimit {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(folder(of: "gem", in: env) == newFolder.path)
-        let savedLimit = Date().addingTimeInterval(5)
-        var saved = try await shown(web)
-        while (saved.disabled || !saved.text.contains(newFolder.path)) && Date() < savedLimit {
-            try await Task.sleep(for: .milliseconds(30))
-            saved = try await shown(web)
-        }
+        try #require(try await AppTestWait.until { folder(of: "gem", in: env) == newFolder.path })
+        let saved = try await waitForDisplay { !$0.disabled && $0.text.contains(newFolder.path) }
         #expect(!saved.disabled && saved.text.contains(newFolder.path) && saved.error == nil)
         #expect(folder(of: "crew", in: env) == oldFolder.path)
 
         // 取消：什么都不改，也不报错。
         _ = try await web.evaluateJavaScript("document.getElementById('terminalCwdAction').click(); true")
-        let againLimit = Date().addingTimeInterval(5)
-        while finishPick == nil && Date() < againLimit { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(finishPick != nil)
+        try await waitForPicker()
         finishPick?(nil)
         finishPick = nil
-        let cancelLimit = Date().addingTimeInterval(5)
-        var cancelled = try await shown(web)
-        while cancelled.disabled && Date() < cancelLimit {
-            try await Task.sleep(for: .milliseconds(30))
-            cancelled = try await shown(web)
-        }
+        let cancelled = try await waitForDisplay { !$0.disabled }
         #expect(!cancelled.disabled && cancelled.error == nil && cancelled.text.contains(newFolder.path))
         #expect(folder(of: "gem", in: env) == newFolder.path)
 
         // 选了个不存在的目录：报错一行，清单不动。
         _ = try await web.evaluateJavaScript("document.getElementById('terminalCwdAction').click(); true")
-        let badLimit = Date().addingTimeInterval(5)
-        while finishPick == nil && Date() < badLimit { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(finishPick != nil)
+        try await waitForPicker()
         finishPick?(root.appendingPathComponent("missing"))
         finishPick = nil
-        let failLimit = Date().addingTimeInterval(5)
-        var failed = try await shown(web)
-        while (failed.disabled || failed.error == nil) && Date() < failLimit {
-            try await Task.sleep(for: .milliseconds(30))
-            failed = try await shown(web)
-        }
+        let failed = try await waitForDisplay { !$0.disabled && $0.error != nil }
         #expect(!failed.disabled && failed.error == "工作目录不存在，请重新选择文件夹")
         #expect(failed.text.contains(newFolder.path))
         #expect(folder(of: "gem", in: env) == newFolder.path)
@@ -153,8 +139,7 @@ struct MemberFolderTests {
         // 别的成员类型不出这一项：tmux 成员没有「工作文件夹」那行，也没有那句小字；
         // 它的 ⋯ 还是改之前那样（菜单不挂 has-cwd，宽屏照旧由样式藏起来）。
         _ = try await web.evaluateJavaScript("FleetClient.openMember({key:'crew', name:'舰员'}); true")
-        try await Task.sleep(for: .milliseconds(100))
-        let crew = try await shown(web)
+        let crew = try await waitForDisplay { $0.actionHidden && !$0.hasCwd }
         #expect(crew.actionHidden && crew.note == nil && crew.error == nil && !crew.hasCwd)
         let menuDisplay = try await web.evaluateJavaScript("getComputedStyle(document.getElementById('terminalMore')).display") as? String
         #expect(menuDisplay == "none")

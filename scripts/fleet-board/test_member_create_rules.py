@@ -236,7 +236,8 @@ class MemberCreateRuleTests(MemberCreateFixBase):
         ]}), encoding="utf-8")
         # Without config.toml, default falls back to first listed model's efforts.
         self.assertEqual(member_create.models("codex")["default"], ["low", "high"])
-        (codex_home / "config.toml").write_text('model = "gpt-default"\n', encoding="utf-8")
+        (codex_home / "config.toml").write_text(
+            'model = "gpt-default"\n[mcp_servers.computer-use]\ncommand = "fixture"\n', encoding="utf-8")
         self.assertEqual(member_create.models("codex")["default"], ["low", "medium", "high", "xhigh"])
         # OpenCode models() segment stays untouched.
         self.assertEqual(member_create.models("opencode"), {"default": []})

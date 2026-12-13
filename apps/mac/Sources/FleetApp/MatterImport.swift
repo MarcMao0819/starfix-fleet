@@ -51,7 +51,7 @@ enum MatterImport {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
         proc.arguments = args
-        proc.environment = ProcessInfo.processInfo.environment.merging(["FLEET_HOME":env.fleetHome.path]) { _, current in current }
+        proc.environment = FleetEnv.childEnvironment.merging(["FLEET_HOME": env.fleetHome.path]) { _, current in current }
         let pipe = Pipe()
         proc.standardOutput = pipe
         proc.standardError = pipe

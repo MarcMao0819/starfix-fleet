@@ -48,6 +48,16 @@ enum MatterJournal {
         status == "queued-wait" ? "queued" : status
     }
 
+    /// A nil recipient leaves the decision in the journal without a pending delivery.
+    private static func recipient(for asker: String, table: FleetTable, env: FleetEnv) throws -> String? {
+        guard let member = table.members.first(where: { $0.key == asker }), member.role == .crew else { return asker }
+        // FleetTable also displays legacy rows with absent or unknown roles as crew.
+        let roster = try JSONSerialization.jsonObject(with: Data(contentsOf: env.fleetTable)) as? [String: Any]
+        guard let row = roster?[asker] as? [String: Any] else { throw JournalError.stale }
+        guard row["role"] as? String == "crew" else { return asker }
+        return table.leads.first { $0.key == member.captain }?.key
+    }
+
     private static func isDecisionRow(_ row: [String: Any], id: String) -> Bool {
         guard row["id"] as? String == id, let kind = row["kind"] as? String else { return false }
         return kind == "answer" || kind == "dismiss"
@@ -56,7 +66,7 @@ enum MatterJournal {
     static func sending(_ id: String, in env: FleetEnv) -> Bool { inFlight.contains(gate(id, env)) }
 
     static func perform(_ body: [String: Any], env: FleetEnv, copyToSecretary: Bool = fleetFeatures.secretaryCopy.enabled,
-                        deliverSupplement: (() async -> String)? = nil,
+                        terminalQuestion: Bool = false, deliverSupplement: ((String) async -> String)? = nil,
                         completed: ((Bool) -> Void)? = nil,
                         onOutcome: ((Outcome) -> Void)? = nil,
                         refresh: @escaping @MainActor (String) -> Void) {
@@ -146,30 +156,36 @@ enum MatterJournal {
             var finalNotice = ""
             var outcome: Outcome = .saveFailed
             defer { close(fd); inFlight.remove(gate); refresh(finalNotice); finish(outcome) }
+            let table = FleetTable.read(env)
+            let requested = body["member"] as? String ?? ""
+            let asker = requested.isEmpty ? "@asker" : requested
+            let target: String?
             var delivered: String?
-            if let deliverSupplement {
-                do {
+            do {
+                target = terminalQuestion ? asker : try recipient(for: asker, table: table, env: env)
+                if let deliverSupplement, let target {
                     try update(env) { rows in
                         guard !rows.contains(where: { isDecisionRow($0, id: id) }) else { throw JournalError.stale }
                         return nil
                     }
-                } catch JournalError.stale {
-                    finalNotice = "答复已更新，请刷新事项"
-                    outcome = .unconfirmed
-                    return
-                } catch {
-                    finalNotice = saveFailureNote
-                    outcome = .saveFailed
-                    return
+                    let status = await deliverSupplement(target)
+                    guard accepted(status) else {
+                        outcome = .unconfirmed
+                        return
+                    }
+                    delivered = recordedStatus(status)
                 }
-                let status = await deliverSupplement()
-                guard accepted(status) else {
-                    outcome = .unconfirmed
-                    return
-                }
-                delivered = recordedStatus(status)
+            } catch JournalError.stale {
+                finalNotice = "答复已更新，请刷新事项"
+                outcome = .unconfirmed
+                return
+            } catch {
+                finalNotice = saveFailureNote
+                outcome = .saveFailed
+                return
             }
-            let result = await writeAnswer(body, id: id, text: text, message: message, env: env, copyToSecretary: copyToSecretary,
+            let result = await writeAnswer(body, id: id, text: text, message: message, env: env, table: table, asker: asker,
+                                           target: target, copyToSecretary: copyToSecretary,
                                            delivered: delivered, refresh: refresh)
             finalNotice = result.notice
             outcome = result.outcome
@@ -177,14 +193,14 @@ enum MatterJournal {
     }
 
     private static func writeAnswer(_ body: [String: Any], id: String, text: String, message: String, env: FleetEnv,
+                                    table: FleetTable, asker requested: String, target initialTarget: String?,
                                     copyToSecretary: Bool, delivered: String?,
                                     refresh: @escaping @MainActor (String) -> Void) async -> (outcome: Outcome, notice: String) {
         let token = UUID().uuidString
         let expected = body["previous"] as? String ?? ""
         let retry = body["retry"] as? Bool == true
-        let table = FleetTable.read(env)
-        let requested = body["member"] as? String ?? ""
-        var asker = requested.isEmpty ? "@asker" : requested
+        var asker = requested
+        var target = initialTarget
         var secretary = table.secretaries.count == 1 ? table.secretaries[0].key : "@secretary"
         if table.secretaries.contains(where: { $0.key == asker }) { secretary = asker }
         var copyRequested = copyToSecretary
@@ -204,11 +220,12 @@ enum MatterJournal {
             try update(env) { rows in
                 let last = rows.last { isDecisionRow($0, id: id) }
                 guard (last?["token"] as? String ?? "") == expected else { throw JournalError.stale }
+                var old: [String: String] = [:]
                 if retry, let last {
                     guard last["kind"] as? String == "answer", last["text"] as? String == text else { throw JournalError.invalid }
                     deliveryText = last["message"] as? String ?? message
                     question = last["question"] as? String ?? question
-                    var old = last["targets"] as? [String: String] ?? [:]
+                    old = last["targets"] as? [String: String] ?? [:]
                     for r in rows where r["token"] as? String == expected && r["kind"] as? String == "receipt" {
                         if let key = r["target"] as? String { old[key] = r["status"] as? String }
                     }
@@ -231,6 +248,13 @@ enum MatterJournal {
                     copyRequested = copyRequested && (last["copyRequested"] as? Bool != false)
                     if let saved = last["copyID"] as? String, let uuid = UUID(uuidString: saved) { copyID = uuid }
                     if let stamp = last["copyTime"] as? Double { date = Date(timeIntervalSince1970: stamp) }
+                }
+                // Older reservations may have restored a different asker on retry.
+                if asker != requested { target = try recipient(for: asker, table: table, env: env) }
+                if target != asker {
+                    copyRequested = false
+                    if let target { targets[target] = old[target] ?? delivered ?? "unconfirmed" }
+                } else if retry, last != nil {
                     targets[asker] = old[asker] ?? old["@asker"] ?? "unconfirmed"
                     if asker != secretary {
                         let window = old[secretary] ?? old["@secretary"]
@@ -281,7 +305,7 @@ enum MatterJournal {
             }
         }
 
-        if !accepted(targets[asker]) { record(asker, await send(asker)) }
+        if let target, !accepted(targets[target]) { record(target, await send(target)) }
         if copyRequested, asker != secretary, let outcome = targets[asker] {
             if !accepted(targets[AnswerCopy.target]) {
                 let name = table.members.first { $0.key == asker }?.name ?? body["who"] as? String ?? asker

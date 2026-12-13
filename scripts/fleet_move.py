@@ -14,11 +14,11 @@ import sys
 import time
 
 import fleet_session_catalog as catalog
-from fleet_roster import member_vendor
+from fleet_roster import codex_exec_prefix, member_vendor
 _LIB_PARENT = str(Path(__file__).resolve().parent)
 if _LIB_PARENT not in sys.path:
     sys.path.insert(0, _LIB_PARENT)
-from lib.codex_config import PLUGIN_ENABLED
+from lib.codex_config import desktop_override
 from lib.kill_audit import signal_child, summarize_command
 from sessions import transcript
 from tmux.member_launch import pro_token
@@ -52,7 +52,7 @@ class PromptBusy(asyncio.TimeoutError):
                        "WORKING": "turn_busy"}.get(state, "state_unknown")
 
 
-def source_profile(pid, vendor, *, resolve_executable=False):
+def _process_arguments(pid):
     # macOS ps flattens argv (losing quoted paths). Read only the bound PID.
     # Only argv boundaries, the seat label and the presence of provider overrides matter.
     mib = (ctypes.c_int * 3)(1, 49, pid)
@@ -66,6 +66,8 @@ def source_profile(pid, vendor, *, resolve_executable=False):
     if sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
         raise ValueError("原程序启动配置已变化")
     data = buf.raw[:size.value]
+    if len(data) < 4:
+        raise ValueError("原程序启动参数不完整")
     argc, = struct.unpack_from("=i", data)
     exec_end = data.index(b"\0", 4)
     offset = exec_end + 1
@@ -76,9 +78,23 @@ def source_profile(pid, vendor, *, resolve_executable=False):
         end = data.index(b"\0", offset)
         args.append(os.fsdecode(data[offset:end]))
         offset = end + 1
+    return Path(os.fsdecode(data[4:exec_end])), args, data, offset
+
+
+def process_command(pid):
+    """只返回本机进程的程序路径和逐项参数，保留含空格的参数边界。"""
+    if sys.platform.startswith("linux"):
+        proc = Path("/proc") / str(pid)
+        args = (proc / "cmdline").read_bytes().split(b"\0")[:-1]
+        return (proc / "exe").resolve(strict=True), [os.fsdecode(arg) for arg in args]
+    executable, args, _, _ = _process_arguments(pid)
+    return executable, args
+
+
+def source_profile(pid, vendor, *, resolve_executable=False):
+    executable, args, data, offset = _process_arguments(pid)
     if resolve_executable and args[:1] == [vendor]:
         # KERN_PROCARGS2 keeps the exec path even when argv[0] and ps say just "claude".
-        executable = Path(os.fsdecode(data[4:exec_end]))
         if executable.is_absolute() and executable.name == vendor and os.access(executable, os.X_OK):
             args[0] = str(executable)
     pro = False
@@ -111,39 +127,111 @@ def source_profile(pid, vendor, *, resolve_executable=False):
     return args, ("codex" if vendor == "codex" else "pro" if pro else "main")
 
 
-def launch_options(vendor, argv, sid, *, origin=None):
+_SESSION_OPTIONS = {"--resume", "-r", "--session-id", "resume"}
+_CODEX_SWITCHES = ("--no-daemon", "--no-alt-screen")
+_CODEX_ALIASES = {"-m": "--model", "-s": "--sandbox", "-a": "--ask-for-approval",
+                  "-C": "--cd", "-c": "--config", "-p": "--profile"}
+_VALUE_OPTIONS = {
+    "codex": {"--add-dir", *_CODEX_ALIASES, *_CODEX_ALIASES.values()},
+    "claude": {"--add-dir", "--model", "--effort", "--permission-mode", "-n", "--name", "--append-system-prompt"},
+}
+
+
+def _launch_option(vendor, args):
+    """共用同一组选项及取值规则，值即使是 resume 也只消耗一次。"""
+    word = args.popleft()
+    flag, eq, value = word.partition("=")
+    if flag in _VALUE_OPTIONS[vendor] or flag in _SESSION_OPTIONS:
+        return word, flag, value if eq else args.popleft() if args else None
+    return word, None, None
+
+
+def codex_plain_options(argv):
+    """按选项组定位唯一的续接目标。只切掉该组，保留其余参数的原始写法和顺序。"""
+    args = deque(argv[1:])
+    session, base = None, argv
+    while args:
+        index = len(argv) - len(args)
+        word, flag, value = _launch_option("codex", args)
+        if flag in _SESSION_OPTIONS:
+            if word != "resume" or not value or session is not None:
+                raise ValueError("无法确认 Codex 续接目标")
+            session = value
+            base = argv[:index] + argv[index + 2:]
+        elif word not in _CODEX_SWITCHES and (not flag or not value or value.startswith("-")):
+            raise ValueError("无法确认 Codex 启动选项")
+    return session, base
+
+
+def codex_resume_options(argv):
+    """保留续接位置和选项组次序。结构不完整时只返回此前已确定的目标。"""
+    args = deque(argv[1:])
+    session, groups = None, []
+    while args:
+        word, flag, value = _launch_option("codex", args)
+        if flag in _SESSION_OPTIONS:
+            if word != "resume" or not value or session is not None:
+                return session, None
+            session = value
+        elif flag:
+            if not value or value.startswith("-"):
+                return session, None
+            flag = _CODEX_ALIASES.get(flag, flag)
+            if flag == "--config":
+                flag += ":" + value.partition("=")[0].strip()
+        groups.append((flag or word, value))
+    return session, groups
+
+
+def codex_resume_match(approved, argv):
+    """无续接命令的辅助进程返回 None，真正的续接命令才参与核验。"""
+    if "resume" not in argv:
+        return None
+    sid, expected = approved
+    session, observed = codex_resume_options(argv)
+    if session != sid:
+        return False if session_binding.valid_id(session) else None
+    if observed is None:
+        return False
+    remaining = iter(observed)
+    if not all(group in remaining for group in expected):
+        return False
+    # 可多给附加目录。单值选项及同一个配置键不能被额外的不同取值覆盖。
+    fixed = {key: value for key, value in expected if value is not None and key != "--add-dir"}
+    actual = dict(observed)
+    return (all(actual[key] == value for key, value in fixed.items())
+            and all(key not in fixed or (key, value) in expected for key, value in observed))
+
+
+def launch_options(vendor, argv, sid, *, origin=None, options_only=False):
     """origin(old) raises unless old is a recorded predecessor of sid; without it any other id is refused."""
     if not argv or Path(argv[0]).name != vendor or vendor not in ("claude", "codex"):
         raise ValueError("需要可核实的 Claude 或 Codex 本机启动命令")
     if vendor == "claude":
         argv = session_binding.without_clear_hook(argv)
-    flags = {"--add-dir", "--model"}
-    flags.update({"--effort", "--permission-mode", "-n", "--name", "--append-system-prompt"} if vendor == "claude" else
-                 {"-m", "--sandbox", "-s", "--ask-for-approval", "-a", "-C", "--cd", "-c", "--config", "-p", "--profile"})
     result = [argv[0], "--resume" if vendor == "claude" else "resume", sid]
     args = deque(argv[1:])
     directories = []
     context_suffix = ""
     switches = []
     while args:
-        word = args.popleft()
-        flag, eq, value = word.partition("=")
-        if flag in ("--resume", "-r", "--session-id", "resume"):
-            old = value if eq else args.popleft() if args else None
-            if old != sid:
+        word, flag, value = _launch_option(vendor, args)
+        if flag in _SESSION_OPTIONS:
+            if options_only:
+                raise ValueError("启动选项中含有额外的会话号")
+            if value != sid:
                 if origin is None:
                     raise ValueError("启动会话号与当前记录不同")
-                origin(old)
+                origin(value)
         elif word in (("--strict-mcp-config", "--dangerously-skip-permissions") if vendor == "claude" else
-                      ("--no-daemon", "--no-alt-screen")):
+                      _CODEX_SWITCHES):
             switches.append(word)
-        elif flag in flags:
-            value = value if eq else args.popleft() if args else None
+        elif flag:
             if not value or value.startswith("-"):
                 raise ValueError("无法还原启动选项")
             if re.search(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]", value):
                 raise ValueError("启动参数含换行或控制字符，无法等价续接")
-            if flag in ("--config", "-c") and not PLUGIN_ENABLED.fullmatch(value) and not re.fullmatch(
+            if flag in ("--config", "-c") and not desktop_override(value) and not re.fullmatch(
                     r"""model_reasoning_effort=["']?[a-z]+["']?|mcp_servers\.[\w-]+\.(?:enabled|required)=(?:true|false)|"""
                     r"""features\.(?:memories|fast_mode)=(?:true|false)|service_tier=["']?default["']?""", value):
                 raise ValueError("无法核实 Codex 配置项")
@@ -165,7 +253,7 @@ def launch_options(vendor, argv, sid, *, origin=None):
                     directories.append(extra)
             else:
                 result.extend([flag, value])
-        elif not word.startswith("-") and not args:
+        elif not options_only and not word.startswith("-") and not args:
             # A single trailing positional is the original first message. The
             # transcript contains it; replaying it would start another turn.
             break
@@ -179,6 +267,26 @@ def direct_argv(vendor, argv, sid):
     if directories:
         result.extend(["--add-dir", *directories])
     return result + switches
+
+
+def codex_exec_argv(argv, sid, cwd):
+    """Validate the option-only tail before keeping its original spelling and order."""
+    if not isinstance(cwd, str) or not Path(cwd).is_absolute():
+        raise ValueError("无法确认 Codex 工作目录")
+    if argv[1:3] == ["resume", sid]:
+        argv = [argv[0], *argv[3:]]
+    parsed, _, _, _ = launch_options("codex", argv, sid, options_only=True)
+    for flag, value in zip(parsed[3::2], parsed[4::2]):
+        if flag in ("-C", "--cd") and Path(value).resolve() != Path(cwd).resolve():
+            raise ValueError("Codex 启动目录与登记不一致")
+    return [argv[0], "resume", sid, *argv[1:]]
+
+
+def direct_launch(vendor, argv, sid, command, cwd):
+    """The roster supplies only the setup prefix. All options come from the live process."""
+    prefix = codex_exec_prefix(command, reject_multiple=True) if vendor == "codex" else None
+    resume = codex_exec_argv(argv, sid, cwd) if prefix else direct_argv(vendor, argv, sid)
+    return resume, (prefix or "") + shlex.join(resume)
 
 
 def resume_profile(vendor, argv, sid, path, *, origin=None):
@@ -283,6 +391,44 @@ def steward_chain(log, key, old, current):
             and all(len(successors[node]) == 1 for node in path[:-1]))
 
 
+def roster_current(store, current):
+    """Raise unless this member's roster names current and no other member owns it."""
+    refused = "启动会话号与当前记录不同："
+    table, _ = store.read(store.path)
+    row = table.get(store.key)
+    if not isinstance(row, dict) or row.get("agent_session") != current:
+        raise ValueError(refused + "名册登记的不是当前会话号")
+    owner = session_binding.session_owner(table, store.key, current)
+    if owner:
+        raise ValueError(refused + f"当前会话号已登记在 {owner} 名下")
+
+
+def claude_status_path(pid):
+    return catalog.roots()["claude"].parent / "sessions" / f"{pid}.json"
+
+
+def claude_status_session(pid, started):
+    """The session Claude records for this process, when the file belongs to that process.
+
+    procStart is UTC and the process start is local; the same two-second window as the
+    session catalog. A missing file, a different pid, or a start time that does not match
+    is not proof, including after a pid is reused.
+    """
+    if type(pid) is not int or not isinstance(started, str):
+        return None
+    path = claude_status_path(pid)
+    try:
+        data = catalog.read_claude_session_json(path)
+        recorded = catalog._utc_lstart(data["procStart"])
+        observed = catalog._local_lstart(started)
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+    sid = data.get("sessionId")
+    if data.get("pid") != pid or abs(recorded - observed) > 2 or not session_binding.valid_id(sid):
+        return None
+    return sid
+
+
 def launch_origin(store, current):
     """Accept an earlier launch id only when this member's clear records lead from it to current.
 
@@ -294,13 +440,7 @@ def launch_origin(store, current):
     def check(old):
         if not session_binding.valid_id(old) or not session_binding.valid_id(current):
             raise ValueError(refused + "会话号无法核实")
-        table, _ = store.read(store.path)
-        row = table.get(store.key)
-        if not isinstance(row, dict) or row.get("agent_session") != current:
-            raise ValueError(refused + "名册登记的不是当前会话号")
-        owner = session_binding.session_owner(table, store.key, current)
-        if owner:
-            raise ValueError(refused + f"当前会话号已登记在 {owner} 名下")
+        roster_current(store, current)
         from steward._fleet_paths import universal_data_dir
         home = Path(os.environ.get("FLEET_HOME") or store.path.parent)
         data = Path(universal_data_dir(home, os.environ.get("STEWARD_DATA_DIR") or home / "steward/data")[0])
@@ -324,6 +464,23 @@ def launch_origin(store, current):
     return check
 
 
+def iterm_launch_origin(store, current, pid, started):
+    """iTerm reseat accepts an old launch id when this process's Claude status names current.
+
+    That proof does not consult the universal steward's state. Anything the status file
+    does not prove falls through to launch_origin, whose errors stay as they were.
+    """
+    fallback = launch_origin(store, current)
+
+    def check(old):
+        if (session_binding.valid_id(old) and session_binding.valid_id(current)
+                and claude_status_session(pid, started) == current):
+            roster_current(store, current)
+            return
+        fallback(old)
+    return check
+
+
 def launcher(row):
     return [sys.executable, str(SCRIPTS / "tmux/member_launch.py"), row["seat"], *row["resume_argv"]]
 
@@ -340,7 +497,7 @@ async def iterm_composer(terminal, row):
 
 def turn_idle(row, known):
     if row["vendor"] == "claude":
-        status_file = catalog.roots()["claude"].parent / "sessions" / (str(row["pid"]) + ".json")
+        status_file = claude_status_path(row["pid"])
         try:
             status = json.loads(status_file.read_text())
         except (ValueError, OSError):
@@ -685,7 +842,7 @@ def verify_running(row, live, holders):
         argv, seat = source_profile(holders[0].pid, row["vendor"], resolve_executable=True)
         if argv[:1] == [row["vendor"]]:
             argv = [holders[0].executable, *argv[1:]]
-        argv = direct_argv(row["vendor"], argv, row["session"])
+        argv, _ = direct_launch(row["vendor"], argv, row["session"], row.get("cmd"), row.get("cwd"))
     else:
         argv, seat = source_profile(holders[0].pid, row["vendor"])
     if row["vendor"] == "claude":

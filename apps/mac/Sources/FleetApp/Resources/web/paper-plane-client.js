@@ -9,6 +9,7 @@
     const waits = new Map();     // 撤回发给原生了，在等回话
     const backs = new Map();     // 撤回来以后原文放回哪个草稿
     const leaving = new Map();   // 送达了，问原生接不接（飞进屏幕边的成员栏），在等回话
+    const seenStage = new Map();
     let holds = 0, release = null;
     let mainCovered = false;
     let lastFocus = 'main';      // 'main' | 'desk'：主窗口与桌面浮窗同在屏幕上时，跟用户眼前那一套
@@ -404,11 +405,33 @@
       feed(batch) {
         if (!batch) return;
         cursor = /^\d{1,20}$/.test(batch.after) ? batch.after : cursor;
+        const stageFields = (event) => (
+          event && ['queued', 'written', 'delivered', 'unconfirmed'].includes(event.stage)
+            ? { stage: event.stage, evidence: event.evidence || '', queue: event.queue || '' }
+            : null
+        );
+        const applyStage = (id, fields) => {
+          if (!fields) return;
+          for (const fleet of fleets()) fleet.noteStage?.(id, fields);
+        };
         for (const event of batch.events || []) {
           const sent = event.local && event.status === 'queued' ? { ...event, status: 'queued-local' } : event;
           const delivered = sent.status === 'delivered' || sent.status === 'desktop-delivered';
+          const fields = stageFields(sent);
+          const stage = fields?.stage;
+          const previous = seenStage.get(sent.id);
+          if (stage) seenStage.set(sent.id, stage);
+          else seenStage.delete(sent.id);
+          const quietUpgrade =
+            (previous === 'written' && ['written', 'unconfirmed', 'delivered'].includes(stage)) ||
+            (stage === 'delivered' && ['unconfirmed', 'delivered'].includes(previous));
+          if (quietUpgrade) {
+            applyStage(sent.id, fields);
+            continue;
+          }
           if (sent.status === 'failed') {
             for (const fleet of fleets()) fleet.settleDelivery(sent.id, sent.to, 'queue-failed');
+            applyStage(sent.id, fields);
             continue;
           }
           if (sent.status === 'recalled') {        // 发话的人把它追回去了：从他那边打一枚防空导弹
@@ -420,14 +443,20 @@
             for (const fleet of fleets()) {
               fleet.shootDown(sent.id, { from: fleet === planes ? sender(sent.from) : () => deskFrom(sent.from) });
             }
+            applyStage(sent.id, fields);
           } else if (fleets().some((fleet) => fleet.has(sent.id))) {
             if (delivered) pulled.delete(sent.id);
             for (const fleet of fleets()) fleet.status(sent.id, sent.status);
+            applyStage(sent.id, fields);
           } else if (pulled.has(sent.id) && delivered) {
             pulled.delete(sent.id);
             launchFeedEvent(sent, sent.source !== 'client');
+            applyStage(sent.id, fields);
           } else if (sent.source !== 'client' && (sent.status === 'queued' || sent.status === 'queued-local' || sent.status === 'delivered')) {
             launchFeedEvent(sent, true);
+            applyStage(sent.id, fields);
+          } else {
+            applyStage(sent.id, fields);
           }
         }
       },

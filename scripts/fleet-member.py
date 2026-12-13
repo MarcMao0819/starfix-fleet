@@ -448,6 +448,15 @@ def _settle_member_queue(key, member):
         return False
 
 
+def _pending_member_ids(home, key, member):
+    try:
+        import fleet_recall
+        rows = fleet_recall.queued_for_member(Path(home), key, member)
+        return [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id")]
+    except Exception:
+        return []
+
+
 def remove(args, path, table, members, previous):
     key = args.key
     if key not in members:
@@ -456,13 +465,19 @@ def remove(args, path, table, members, previous):
         raise MemberError("接管登记的所有者不匹配")
     if is_lead(key, members[key]):
         check_children(key, members)
-    if not _settle_member_queue(key, members[key]):
-        print(f"WARNING 撤成员 {key} 时排队没能结算", file=sys.stderr)
-    if args.stop and members[key].get("backend") == "tmux":
-        run(["/bin/bash", SCRIPTS / "tmux/fleet-tmux.sh", "stop", "--", key], "停止会话")
-    elif args.stop and members[key].get("backend") == "gemini-desktop":
-        from sessions import gemini_desktop
-        gemini_desktop.stop(path.parent, members[key].get("agent_session"))
+    if members[key].get("backend") == "gemini-desktop":
+        if args.stop:
+            from sessions import gemini_desktop
+            gemini_desktop.stop(path.parent, members[key].get("agent_session"))
+        if not _settle_member_queue(key, members[key]):
+            pending_ids = _pending_member_ids(os.environ.get("FLEET_HOME") or path.parent, key, members[key])
+            detail = f"（以下投递号仍在队列或暂不可读，可能继续送达：{', '.join(pending_ids)}）" if pending_ids else ""
+            print(f"WARNING 撤成员 {key} 时排队没能结算{detail}", file=sys.stderr)
+    else:
+        if not _settle_member_queue(key, members[key]):
+            print(f"WARNING 撤成员 {key} 时排队没能结算", file=sys.stderr)
+        if args.stop and members[key].get("backend") == "tmux":
+            run(["/bin/bash", SCRIPTS / "tmux/fleet-tmux.sh", "stop", "--", key], "停止会话")
     del table[key]
     save_table(path, table, previous)
 
@@ -724,7 +739,8 @@ def parser():
     settings.add_argument("--captain")
     settings.add_argument("--seat", choices=("main", "pro", "none"), help="只写清单座位；none 清除")
     settings.add_argument("--cwd", help="改工作文件夹；目录要存在，存绝对路径")
-    settings.add_argument("--gemini-chat-title", help="绑定 Gemini 桌面版对话标题；clear 清除")
+    settings.add_argument("--gemini-chat-title",
+                          help="绑定 Gemini 桌面版侧栏里的对话标题（窗口名去掉开头「Gemini - 」那段），完整窗口名也认；clear 清除")
 
     actions.add_parser("bind", help="为直接新开的 tmux 成员补绑会话号").add_argument("key")
     recalling = actions.add_parser("recall", help="把一句还在对方那里排队的话撤回来，撤掉了打印原文")

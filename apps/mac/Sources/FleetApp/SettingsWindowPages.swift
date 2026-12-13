@@ -7,6 +7,7 @@ extension SettingsController {
         buildAppearancePage(makePage(.appearance))
         buildComposerPage(makePage(.composer))
         buildNotificationsPage(makePage(.notifications))
+        apiPage.build(in: makePage(.apiAllowance), settings: self)
         buildMembersPage(makePage(.members))
         buildConnectionsPage(makePage(.connections))
         buildPointerPage(makePage(.pointer))
@@ -84,7 +85,7 @@ extension SettingsController {
         return card
     }
 
-    private func addCard(_ card: SettingsCardView, to page: NSStackView) {
+    func addCard(_ card: SettingsCardView, to page: NSStackView) {
         page.addArrangedSubview(card)
         card.widthAnchor.constraint(equalTo: page.widthAnchor).isActive = true
     }

@@ -24,7 +24,7 @@
     let tipView = null, tipAt = null;   // 提示牌说的是哪架、停在它当时在哪
     let tipKind = '', tipDuration = 0;  // 提示牌这会儿是 'pill'（一句结果）还是 'card'（排队飞机的牌）
     let tipTimer = 0, duelTimer = 0, sweepTimer = 0, restTimer = 0, loose = 0;
-    // 省电：发送中绕够可停到输入框右上角；排队的一直绕到送达、失败或被追回。0 是不限发送中的绕飞时长。
+    // 省电：发送中绕够可停到输入框右上角。排队用同一个图标停住，不绕、不转。0 是不限发送中的绕飞时长。
     const ORBIT_MS = o.orbitMs == null ? 20000 : o.orbitMs;
     const tired = (view) => ORBIT_MS > 0 && win.performance.now() - view.since >= ORBIT_MS;
     const orbitCap = (plane) => plane.phase !== 'queued';
@@ -327,6 +327,13 @@
     }
 
     function resume(view) {
+      const plane = ledger.get(view.id);
+      if (plane?.phase === 'queued') {
+        halt(view);
+        view.mode = 'parked';
+        view.el.classList.add('is-parked');
+        return;
+      }
       orbit(view, view.rest);
     }
 
@@ -360,10 +367,22 @@
     }
 
     // The detached conversation can reserve a slot beside the queued bubble. Other planes park at the editor.
+    // 没有气泡落点时，从输入框右上角排开。给每架留出点击范围，窄框按行停放。
+    function parkingSlot(box, index) {
+      const pitch = 48;
+      const columns = Math.max(1, 1 + Math.floor((box.w - 32) / pitch));
+      const row = Math.floor(index / columns);
+      const x = box.x + box.w - 16 - (index % columns) * pitch;
+      const top = box.y - GAP;
+      const above = Math.max(1, 1 + Math.floor((top - 16) / pitch));
+      const y = row < above ? top - row * pitch : box.y + box.h + GAP + (row - above) * pitch;
+      return { x, y };
+    }
+
     function park(view, index, glide, position) {
       const t = trackFor(view.anchor);
       if (!t) return;
-      const to = position ? { ...position, a: -24 } : { x: t.box.x + t.box.w - 16 - index * 26, y: t.box.y - GAP, a: -24 };
+      const to = { ...(position || parkingSlot(t.box, index)), a: -24 };
       const stop = () => {
         if (view.mode !== 'parked') {
           halt(view);
@@ -424,9 +443,11 @@
 
     function place(view, plane, quiet, index) {
       const position = plane.phase === 'queued' && o.queueParking?.(plane, ledger.queued(plane.to));
-      if (position && !quiet && (view.mode === 'new' || view.mode === 'flight')) return false;
-      if (position || quiet || (orbitCap(plane) && tired(view) && view.mode !== 'flight' && view.mode !== 'new')) {
-        park(view, index, !quiet, position);
+      const arriving = view.mode === 'new' || view.mode === 'flight';
+      if (position && !quiet && arriving) return false;
+      const holdQueue = plane.phase === 'queued' && !arriving && view.mode !== 'held' && view.mode !== 'pending' && view.mode !== 'hover';
+      if (holdQueue || position || quiet || (orbitCap(plane) && tired(view) && !arriving)) {
+        park(view, index, !quiet && !holdQueue, position);
         return true;
       } else if (view.mode === 'parked') {
         view.el.classList.remove('is-parked');
@@ -618,18 +639,24 @@
       const card = ensureTip(true);
       card.replaceChildren();
       const d = describe(plane);
-      const head = doc.createElement('span'); head.className = 'pp-tip-head'; head.textContent = d.head;
+      const stageApi = (root && root.MemberChat) || globalThis.MemberChat;
+      const staged = plane.stage ? stageApi?.stageNote?.(plane.stage, plane.evidence, plane.queue, answer.ok) : '';
+      const stageWord = { queued: '排队', written: '已写入', delivered: '已送达', unconfirmed: '未确认' }[plane.stage] || '';
+      const head = doc.createElement('span'); head.className = 'pp-tip-head';
+      head.textContent = staged && stageWord ? `${d.from} → ${d.to} ${say(stageWord)}` : d.head;
       const body = doc.createElement('span'); body.className = 'pp-tip-text'; body.textContent = d.text;
       const foot = doc.createElement('span'); foot.className = 'pp-tip-foot';
       if (answer.ok) {
         const note = doc.createElement('span');
-        note.textContent = say(plane.status === 'queued-local' ? '这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回' : '在对方输入框排队，可撤回');
+        note.textContent = staged
+          ? say(staged)
+          : say(plane.status === 'queued-local' ? '这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回' : '在对方输入框排队，可撤回');
         const button = doc.createElement('button');
         button.type = 'button'; button.className = 'pp-tip-btn'; button.textContent = say('撤回');
         button.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); recallNow(view); });
         foot.append(note, button);
       } else {
-        foot.textContent = answer.reason;
+        foot.textContent = staged ? `${say(staged)} ${answer.reason}`.trim() : answer.reason;
       }
       card.append(head, body, foot);
       card.hidden = false;
@@ -957,6 +984,17 @@
       return view.ready.then(() => (views.get(id) === view ? intoComposer(view, 'failed') : null));
     }
 
+    // 档的字。不改飞行阶段，也不新开提示。
+    function noteStage(id, fields) {
+      const plane = ledger.get(id);
+      if (!plane || !fields || !fields.stage) return;
+      const same = plane.stage === fields.stage && plane.evidence === (fields.evidence || '') && plane.queue === (fields.queue || '');
+      plane.stage = fields.stage;
+      plane.evidence = fields.evidence || '';
+      plane.queue = fields.queue || '';
+      if (!same && tipView?.id === id && tip && !tip.hidden && tipKind === 'card') showCard(tipView, verdict(plane));
+    }
+
     // 投递结果来了：对上动画。
     function status(id, value) {
       const plane = ledger.get(id);
@@ -1068,7 +1106,7 @@
     }
 
     return {
-      launch, status, observe, land, leave, near, crash, shootDown, refresh, refreshQueueParking, clear,
+      launch, status, noteStage, observe, land, leave, near, crash, shootDown, refresh, refreshQueueParking, clear,
       pointerLeft: releaseHoverAll,
       // 宿主知道窗口被盖住了（看不见）就告诉这里一声。
       setCovered(flag) { covered = Boolean(flag); syncRunning(); },

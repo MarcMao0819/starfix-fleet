@@ -42,10 +42,9 @@ struct OwnerRoomBoardPage: Decodable {
     }
 
     var replyTemplate: String? {
-        guard let reply_template, !reply_template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return nil
-        }
-        return reply_template
+        guard let command = reply_template?.trimmingCharacters(in: .whitespacesAndNewlines),
+              command.hasSuffix(" --re {re}") else { return nil }
+        return command
     }
 
     func attachment(row: String, index: Int) -> Attachment? {

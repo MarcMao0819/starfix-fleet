@@ -68,9 +68,10 @@
       }));
     }
 
-    function render() {
+    // 只把用户增删附件算作编辑。重画、切换草稿和存盘回调不能改变草稿通道。
+    function render(edited = false) {
       views.forEach(paint);
-      onChange();
+      onChange(edited);
     }
 
     function release(list) {
@@ -84,7 +85,7 @@
     function drop(id) {
       const index = items.findIndex((a) => a.id === id);
       if (index >= 0) release(items.splice(index, 1));
-      render();
+      render(index >= 0);
     }
 
     async function add(files, ownerItems = items) {
@@ -100,7 +101,7 @@
         ownerItems.push(item);
         return { file, item };
       });
-      render();
+      render(items === ownerItems && batch.length > 0);
       for (const { file, item } of batch) {
         if (item.error || !ownerItems.includes(item)) continue;
         try {
@@ -159,7 +160,7 @@
           items.push(item);
           awaiting.set(id, item);
         }
-        render();
+        render(files.length > 0);
       },
       // 原生存好了（或没存上）：{ id, path, error? }
       receive(reply) {

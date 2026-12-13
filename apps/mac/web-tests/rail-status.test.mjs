@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
+import { Doc } from './fake-dom.mjs';
 
 import { memberView, railLine, Fleet } from '../Sources/FleetApp/Resources/web/fleet.js';
 
@@ -286,4 +287,44 @@ test('左栏状态行的分隔点写进 .mx 文字，且 client.css 保留空格
   assert.ok(mxBlock, 'client.css 应定义 body.client-page .mrow .ms .mx');
   assert.match(mxBlock[1], /white-space:\s*pre\b/, '.mx 必须使用 white-space: pre 保留前导空格');
   assert.equal(/\.mx::before\b/.test(css), false, 'client.css 不应再用 .mx::before 画分隔点');
+});
+
+
+test('成员清单只突出开头的方向，保留全名、原键和改名后的同一行', () => {
+  const doc = new Doc();
+  const box = doc.createElement('div');
+  function draw(name) {
+    const list = roster.map(m => m.key === 'busy' ? {...m, name} : m);
+    Fleet.renderMemberRows(doc, box, memberView(quietBoard({busy:'busy'}), list), 'zh', list);
+    return box.children.find(row => row.dataset.key === 'busy');
+  }
+  const first = draw('UX-清单');
+  const marker = first.querySelector('.rail-direction');
+  assert.equal(marker.textContent, 'UX-');
+  assert.equal(draw('UX-清单').querySelector('.rail-direction'), marker);
+  for (const [name, prefix] of [['脚本入码-归档', '脚本入码-'], ['MCP-<索引>', 'MCP-'],
+                               ['整理UX-清单', null], ['UX-', null], ['其他-任务', null]]) {
+    const row = draw(name);
+    assert.equal(row, first);
+    assert.equal(row.dataset.name, name);
+    assert.equal(row.querySelector('.mn').textContent, name);
+    assert.equal(row.querySelector('.rail-direction')?.textContent ?? null, prefix);
+  }
+});
+
+test('等确认和退出有独立的清单提示，刷新回空闲时清除，保持忙闲统计口径', () => {
+  const doc = new Doc();
+  const box = doc.createElement('div');
+  for (const [live, tone] of [['waiting', 'confirm'], ['exited', 'exited'], ['idle', 'idle'], [null, 'idle']]) {
+    for (const lang of ['zh', 'en']) {
+      const nodes = memberView(quietBoard({calm:live}), roster);
+      const member = nodes.find(n => n.key === 'calm');
+      assert.equal(member.state, 'idle');
+      Fleet.renderMemberRows(doc, box, nodes, lang, roster);
+      const row = box.children.find(r => r.dataset.key === member.key);
+      assert.ok(row.classList.contains('idle'));
+      assert.equal(row.querySelector('.ms').dataset.state, tone);
+      assert.equal(row.querySelector('.ms-st').textContent, Fleet.tr(member.status, lang));
+    }
+  }
 });

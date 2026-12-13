@@ -451,7 +451,7 @@ def enqueue(home, backend, target, endpoint, cli, vendor, binding, keyword, sour
                    binding=binding, keyword=keyword, text=text, source=source, at=time.time_ns(),
                    socket=os.environ.get("FLEET_TMUX_SOCKET", ""), status="deferred", local=True,
                    stage="queued", queue="deferred", attempts=[], position=None,
-                   room=queue.room_delivery(source, os.environ.get("FLEET_DELIVERY_ID")))
+                   room=queue.room_delivery(source, ident, text))
         if os.environ.get("FLEET_SEND_BODY"):
             row["bodyHash"] = os.environ["FLEET_SEND_BODY"]
         if cycle_control(row):
@@ -495,6 +495,8 @@ def attempt(home, row, receipt_lock):
     env.pop("FLEET_ROOM", None)
     if row.get("room") is True:
         env["FLEET_ROOM"] = "1"
+        if not queue.room_delivery(row["source"], row["id"], row["text"], env=env):
+            del env["FLEET_ROOM"]
     env.pop("FLEET_AGY_SESSION", None)
     if cycle_control(row) and row.get("cycleSession"):
         env.update(FLEET_STEWARD_SEND="1", FLEET_AGY_SESSION=row["cycleSession"])

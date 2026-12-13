@@ -42,9 +42,7 @@ struct RemoteBoardsTests {
         var loaded = false
         bridge.onPageLoaded = { loaded = true }
         bridge.loadPage(named: "client.html")
-        let limit = Date().addingTimeInterval(10)
-        while !loaded && Date() < limit { try await Task.sleep(for: .milliseconds(20)) }
-        try #require(loaded)
+        try #require(try await AppTestWait.until { loaded })
         _ = try await web.evaluateJavaScript("""
           Fleet.receiveBoard({members:[], chat:[{from:'remote:test', to:'crew', text:'审核样例'}]});
           FleetRemote.list([{id:'first', address:'one.example'}, {id:'second', address:'two.example'}]);

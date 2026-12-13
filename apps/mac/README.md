@@ -4,7 +4,7 @@
 
 ## 新用户三步
 
-1. 下载 `Starfix.zip`，解压，得到 `Starfix.app`。
+1. 下载 `Starfix-<版本号>-<构建号>.zip`，解压，得到 `Starfix.app`。
 2. 双击 `Starfix.app`。第一次如果系统拦住，打开「系统设置 → 隐私与安全性」，点「仍要打开」。也可以在终端里对这个程序包执行 `xattr -dr com.apple.quarantine Starfix.app`，然后再双击。
 3. 照着屏幕上的引导点：它会检查这台电脑、让你选一个舰队文件夹，然后你可以看演示、新建舰长，或把我已经在用的 agent 会话搬进来。
 
@@ -35,13 +35,13 @@ macOS 报内存紧张时，Starfix 会显示当前成员数，按空闲时长列
 bash apps/mac/scripts/build-app.sh
 ```
 
-产物是 `apps/mac/build/` 下的 `Starfix.app`、`Starfix.zip` 和 `Starfix.dmg`。本机钥匙串里有可用的「Fleet 本机签名」时，构建会沿用这个签名身份。其他电脑使用临时签名。设 `FLEET_REQUIRE_LOCAL_SIGNATURE=1` 可在本机身份不可用时中止打包。
+[版本号和构建号](../../docs/release.md)由打包脚本写入应用。产物是 `apps/mac/build/` 下的 `Starfix.app`、`Starfix-<版本号>-<构建号>.zip` 和 `Starfix-<版本号>-<构建号>.dmg`。本机钥匙串里有可用的「Fleet 本机签名」时，构建会沿用这个签名身份。其他电脑使用临时签名。设 `FLEET_REQUIRE_LOCAL_SIGNATURE=1` 可在本机身份不可用时中止打包。
 
-打开 DMG，双击「安装 Starfix.pkg」，按提示安装。首次打开的步骤见盘里的「先看我.txt」。也可以运行 `bash apps/mac/scripts/install-app.sh`，它会等要被替换的这一份正在运行的 Starfix（或旧版 `Fleet.app`）退出（最多等 60 秒，超时就不装、原程序不动；别处开着的 Starfix 不等）、把旧程序包备份进 `.fleet-backups.noindex/`、安装到 `/Applications/Starfix.app`，并放一条隐藏的兼容符号链接 `Fleet.app -> Starfix.app`，让继续引用 `/Applications/Fleet.app/Contents/Resources/scripts/fleet-member.py` 的脚本无缝可用。加 `--no-open` 可安装后不打开，加 `--target-dir <目录>` 可试装到其他目录。更新时会另加 `--wait-pid` 等指定进程退出，再用 `--exec` 直接打开新程序；不写这些参数就是手动安装，用法同上。等待中会在 stderr 写明在等哪个进程（pid、路径）；换包没成功时会把目标位置上原来的程序重新打开。手动安装时如果别处还开着 Starfix，`open` 通常只是把那份切到前台，不会另开一份。
+打开 DMG，双击「安装 Starfix-<版本号>-<构建号>.pkg」，按提示安装。首次打开的步骤见盘里的「先看我.txt」。也可以运行 `bash apps/mac/scripts/install-app.sh`，它会等要被替换的这一份正在运行的 Starfix（或旧版 `Fleet.app`）退出（最多等 60 秒，超时就不装、原程序不动；别处开着的 Starfix 不等）、把旧程序包备份进 `.fleet-backups.noindex/`、安装到 `/Applications/Starfix.app`，并放一条隐藏的兼容符号链接 `Fleet.app -> Starfix.app`，让继续引用 `/Applications/Fleet.app/Contents/Resources/scripts/fleet-member.py` 的脚本无缝可用。加 `--no-open` 可安装后不打开，加 `--target-dir <目录>` 可试装到其他目录。更新时会另加 `--wait-pid` 等指定进程退出，再用 `--exec` 直接打开新程序；不写这些参数就是手动安装，用法同上。等待中会在 stderr 写明在等哪个进程（pid、路径）；换包没成功时会把目标位置上原来的程序重新打开。手动安装时如果别处还开着 Starfix，`open` 通常只是把那份切到前台，不会另开一份。
 
 局域网更新清单提供单独的兼容压缩包。旧版 Fleet 按原流程检查摘要和签名、备份并安装。新版首次以旧包名启动时会原子交换包目录和隐藏链接，再从 Starfix.app 启动；旧脚本路径始终可用。下载页仍提供解压为 Starfix.app 的常规压缩包。
 
-打包时如果设了 `FLEET_UPDATE_URL`，会写进程序包，作为默认更新地址。舰队文件夹里的 `config.json` 可以用 `update_url` 盖过它（空着或文件坏了就不盖）。两个都没有就不检查。程序打开一分钟后检查一次，之后每 30 分钟。只有发布版本号比本机大才算新版本。更新前会核对下载文件，并确认新包和正在运行的这份是同一张签名证书，对不上就拒绝安装。换包脚本的输出记在 ~/Library/Logs/Starfix/，只留最近 10 份。菜单「Starfix → 检查更新…」可以马上检查。自动检查失败不弹窗。命令行加上 `--check-update` 只查这一次，对话框关掉后程序自己退出，不打开主界面。设了 `FLEET_PREFERENCES_SUITE` 时，偏好写到这个独立名字下，不写进平时那份系统偏好。`FLEET_ALLOW_PARALLEL=1` 用来并排另开一份：不把已经开着的叫到前台，也不打开主界面。
+打包时如果设了 `FLEET_UPDATE_URL`，会写进程序包，作为默认更新地址。舰队文件夹里的 `config.json` 可以用 `update_url` 盖过它（空着或文件坏了就不盖）。两个都没有就不检查。程序打开一分钟后检查一次，之后每 30 分钟。只有发布包的构建号比本机大才会提示更新。更新前会核对下载文件，并确认新包和正在运行的这份是同一张签名证书，对不上就拒绝安装。换包脚本的输出记在 ~/Library/Logs/Starfix/，只留最近 10 份。菜单「Starfix → 检查更新…」可以马上检查。自动检查失败不弹窗。命令行加上 `--check-update` 只查这一次，对话框关掉后程序自己退出，不打开主界面。设了 `FLEET_PREFERENCES_SUITE` 时，偏好写到这个独立名字下，不写进平时那份系统偏好。`FLEET_ALLOW_PARALLEL=1` 用来并排另开一份：不把已经开着的叫到前台，也不打开主界面。
 
 ```bash
 bash apps/mac/scripts/publish-lan.sh

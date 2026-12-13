@@ -408,6 +408,18 @@ codex_startup_pending() {
   fleet_tmux capture-pane -e -p -t "$pane_target" | python3 -B "$COMPOSER_DIR/codex_composer.py" startup
 }
 
+codex_startup_taken() {
+  local last_frame="$TAIL"
+  if codex_startup_pending; then
+    codex_watch wait-composer-empty
+    return $?
+  fi
+  # 启动提示可能在两次读屏之间消失。只认本次提交书签后的原生输入，不再发键。
+  [ -n "${FLEET_SEND_PREPARED:-}" ] &&
+    python3 -B "$COMPOSER_DIR/codex_composer.py" startup <<< "$last_frame" &&
+    [ "$(python3 -B "$COMPOSER_DIR/../fleet_recall.py" submitted-input 2>/dev/null)" = delivered ]
+}
+
 # A redraw can briefly show a stale or clipped draft after our bracketed paste.
 # Read the same pane again without typing. A changed draft belongs to its editor.
 verify_codex_draft() {
@@ -790,8 +802,7 @@ if structured_composer || opencode_handoff; then
     draft_store clear "$KEY"
     finish_send 2 slash-rejected "SLASH_REJECTED cli=$CLI"
   fi
-  if [ "$CODEX_TARGET" = 1 ] && [ "$submit_key" = Enter ] && codex_startup_pending &&
-     codex_watch wait-composer-empty; then
+  if [ "$CODEX_TARGET" = 1 ] && [ "$submit_key" = Enter ] && codex_startup_taken; then
     draft_store clear "$KEY"
     finish_send 0 delivered "DELIVERED cli=$CLI"
   fi

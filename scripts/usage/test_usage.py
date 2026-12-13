@@ -12,12 +12,25 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
-if str(HERE) not in sys.path:
-    sys.path.insert(0, str(HERE))
+FIXTURES = HERE.parent / 'tests' / 'fixtures'
+for path in (HERE, FIXTURES):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
 
+from fleet_env import child_env, module_fixture
 import quota
 from quota import read_quota
 from tokens import TokenReader
+
+setUpModule, tearDownModule = module_fixture()
+
+
+def isolate_home(case, home):
+    home.mkdir(parents=True, exist_ok=True)
+    patched = patch.dict(os.environ, {'HOME': str(home)})
+    patched.start()
+    case.addCleanup(patched.stop)
+    return home
 
 
 def record(ts, kind, **fields):
@@ -45,7 +58,9 @@ class UsageSources(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.env = dict(FLEET_HOME=str(self.root), CLAUDE_CONFIG_DIR=str(self.root / 'claude'),
+        self.home = isolate_home(self, self.root / 'home')
+        self.env = dict(HOME=str(self.home), FLEET_HOME=str(self.root),
+                        CLAUDE_CONFIG_DIR=str(self.root / 'claude'),
                         CODEX_HOME=str(self.root / 'codex'))
         self.now = datetime.now().replace(hour=12, minute=0, second=40, microsecond=0).timestamp()
         self.claude_path = self.root / 'claude/projects/project/crew-session.jsonl'
@@ -263,7 +278,9 @@ class QuotaLine(unittest.TestCase):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.env = dict(FLEET_HOME=str(self.root), CODEX_HOME=str(self.root / 'codex'))
+        self.home = isolate_home(self, self.root / 'home')
+        self.env = dict(HOME=str(self.home), FLEET_HOME=str(self.root),
+                        CODEX_HOME=str(self.root / 'codex'))
         self.rows = [
             {'name': 'Claude', 'week': 56, 'short': 32, 'reset': '12-03 17:00'},
             {'name': 'Claude 2', 'week': 76, 'short': 21, 'reset': '11-30 14:00', 'note': '第二个账号（Max）'},
@@ -400,14 +417,14 @@ model_provider = "ignore-this-text"
     def test_line_command_exits_zero_and_prints_one_line(self):
         self.table = {'member': {'cmd': 'claude'}}
         self.write_table()
-        env = dict(os.environ, **self.env)
+        env = child_env(self.root, **self.env)
         result = subprocess.run([sys.executable, str(HERE / 'quota.py'), 'line', '--member', 'member'],
                                 capture_output=True, text=True, env=env, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout.strip(), '本座订阅额度（Claude）：周剩 44%，五小时剩 68%，周额度 12-03 17:00 重置。')
 
     def test_line_command_without_member_still_exits_zero(self):
-        env = dict(os.environ, **self.env)
+        env = child_env(self.root, **self.env)
         result = subprocess.run([sys.executable, str(HERE / 'quota.py'), 'line', '--member'],
                                 capture_output=True, text=True, env=env, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -479,7 +496,7 @@ model_provider = "ignore-this-text"
         self.assertLess(time.monotonic() - started, 0.4)
 
         env = {key: value for key, value in os.environ.items() if key not in ('FLEET_HOME', 'FLEET_TABLE', 'FLEET_QUOTA_URL')}
-        env.update(HOME=str(self.root), CODEX_HOME=str(self.root), FLEET_QUOTA_CMD=self.env['FLEET_QUOTA_CMD'])
+        env.update(HOME=str(self.home), CODEX_HOME=str(self.root), FLEET_QUOTA_CMD=self.env['FLEET_QUOTA_CMD'])
         result = subprocess.run(
             [sys.executable, str(HERE / 'quota.py'), 'line', '--fleet'],
             capture_output=True, text=True, env=env, timeout=5,
@@ -494,9 +511,17 @@ model_provider = "ignore-this-text"
         self.assertEqual(refused.returncode, 0, refused.stderr)
         self.assertEqual(refused.stdout.strip(), '舰队额度这次没读到')
 
+    def test_fleet_line_ignores_outer_home_allowance_draft(self):
+        outer = self.root / 'outer-home'
+        draft = outer / '.config' / 'starfix' / 'api-allowance.json'
+        draft.parent.mkdir(parents=True)
+        draft.write_text('{}', encoding='utf-8')
+        with patch.dict(os.environ, {'HOME': str(outer)}):
+            self.assertEqual(quota.fleet_line(self.env), QuotaFleetDirectory.EIGHT_VENDORS_LINE)
+
     def test_line_command_never_hangs(self):
         self.env['FLEET_QUOTA_CMD'] = 'exec sleep 5'
-        env = dict(os.environ, **self.env, QUOTA_LINE_TIMEOUT='0.2')
+        env = child_env(self.root, **self.env, QUOTA_LINE_TIMEOUT='0.2')
         started = time.monotonic()
         result = subprocess.run([sys.executable, str(HERE / 'quota.py'), 'line', '--member', 'member'],
                                 capture_output=True, text=True, env=env, timeout=3)
@@ -521,7 +546,7 @@ class QuotaFleetDirectory(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.home = Path(directory.name)
+        self.home = isolate_home(self, Path(directory.name))
         # Starfix keeps its saved setting and its default directory under HOME. Point HOME at the
         # temporary one so the real fleet directory and the real setting are never read.
         self.env = {key: value for key, value in os.environ.items()

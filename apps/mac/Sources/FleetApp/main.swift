@@ -8,7 +8,7 @@ LegacyBundleMigration.finishIfNeeded()
 let args = Array(CommandLine.arguments.dropFirst())
 
 if args.contains("--version") {
-    print("Starfix 0.1.0")
+    print("Starfix " + (LocalVersion.label(language: "zh") ?? "开发版"))
     exit(0)
 }
 
@@ -52,7 +52,7 @@ if !quietTests && smokePath == nil && DisplayEnvironment.suite == nil && !allowP
 MainActor.assumeIsolated {
     let app = NSApplication.shared
     let present = UpdateLaunch.presentsInterface(checkOnLaunch: checkUpdate, parallel: allowParallel)
-    let background = smokePath != nil || !present || PreviewCapture.floatingPlaneDemo
+    let background = smokePath != nil || !present || PreviewCapture.floatingPlaneDemo || PreviewCapture.sendConfirmDemo
     app.setActivationPolicy(quietTests ? .prohibited : (background ? .accessory : .regular))
     let session = FleetSession(smokeOutputPath: smokePath, checkUpdateOnLaunch: checkUpdate)
     let delegate = AppDelegate(session: session)

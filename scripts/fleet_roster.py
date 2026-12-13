@@ -38,6 +38,21 @@ def member_rows(table):
     }
 
 
+def answer_recipient(roster, asker):
+    """Use the raw roster. Only an explicit crew role redirects an answer to a registered lead."""
+    row = roster.get(asker) or {}
+    if row.get('role') != 'crew':
+        return asker
+    captain = row.get('captain')
+    if not isinstance(captain, str) or not captain or captain.startswith('_'):
+        return None
+    parent = roster.get(captain)
+    if not isinstance(parent, dict) or 'import_token' in parent:
+        return None
+    role = parent.get('role', 'captain' if captain == 'captain' else None)
+    return captain if role in LEADS else None
+
+
 def atomic_write(path, contents):
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     temp = Path(name)
@@ -108,7 +123,7 @@ def save_table(path, table, previous):
 
 
 def launch_words(command):
-    """Find the executable in a plain shell command or a setup prefix ending in exec."""
+    """取出纯命令或环境设置前缀后面的程序和参数。"""
     if not isinstance(command, str) or not command.strip():
         return []
     try:
@@ -134,6 +149,60 @@ def launch_words(command):
         else:
             break
     return tail
+
+
+# 只有旧启动器的固定清理命令可以使用 eval。它只输出符合变量名规则的清理指令。
+_CLEAR_CLAUDE = ('''eval "$(/usr/bin/env | /usr/bin/awk 'BEGIN{FS="="} /^CLAUDE/ && '''
+                 '''$1 ~ /^[A-Za-z_][A-Za-z0-9_]*$/ {printf "unset %s; ", $1}')"''')
+# 登录壳中的 path 与 PATH 关联。清除、赋值和 env -u 都不得改变程序或加载器的查找路径。
+_LOOKUP = (r"(?i:(?:PATH|FPATH|CDPATH|MODULE_PATH|ZDOTDIR|ENV|BASH_ENV|PYTHONHOME|PYTHONPATH|"
+           r"NODE_PATH|NODE_OPTIONS|(?:DYLD|LD)_[A-Z0-9_]+))")
+_ENV_NAME = rf"(?!{_LOOKUP}\b)[A-Za-z_][A-Za-z0-9_]*"
+_LITERAL = r"""(?:[\w@%+=:,./-]|'[^'{}]*'|"[^"$\x60\\{}]*")"""
+_SETUP = re.compile(
+    rf"(?:unset(?:[ \t]+{_ENV_NAME})+|export(?:[ \t]+{_ENV_NAME}={_LITERAL}*)+"
+    rf"|{re.escape(_CLEAR_CLAUDE)})[ \t]*;[ \t]*")
+_EXEC = re.compile(r"exec[ \t]+")
+_LITERAL_COMMAND = re.compile(rf"(?:{_LITERAL}|[ \t])+")
+_ENV_UNSET = re.compile(rf"(?:/usr/bin/)?env(?:[ \t]+(?:-u|--unset)[ \t]+{_ENV_NAME})+[ \t]+(?:--[ \t]+)?")
+
+
+def _literal_codex(command):
+    if not _LITERAL_COMMAND.fullmatch(command):
+        # 只在完整参数之间留出一处固定禁用配置，前后各自仍须是引号闭合的字面命令。
+        from lib.codex_config import INERT_COMPUTER_USE
+        fixed = re.escape(shlex.quote(INERT_COMPUTER_USE))
+        option = re.search(rf"(?<=[ \t])-c[ \t]+{fixed}(?=[ \t]|\Z)", command)
+        if (not option or not _LITERAL_COMMAND.fullmatch(command, 0, option.start())
+                or (option.end() < len(command) and not _LITERAL_COMMAND.fullmatch(command, option.end()))):
+            return []
+    words = shlex.split(command)
+    if not words or words[0].startswith("-") or "=" in words[0].partition("/")[0] or Path(words[0]).name != "codex":
+        return []
+    return words
+
+
+def codex_exec_prefix(command, *, reject_multiple=False):
+    """按原文逐句验证环境设置。恢复和绑号须区分纯命令与无法核实的前缀。"""
+    if not command:
+        return None
+    if isinstance(command, str) and not re.search(r"[\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]", command):
+        start = pos = len(command) - len(command.lstrip(" \t"))
+        while setup := _SETUP.match(command, pos):
+            pos = setup.end()
+        marker = _EXEC.match(command, pos)
+        if marker:
+            words = _literal_codex(command[marker.end():])
+            if words and words == launch_words(command):
+                return command[:marker.end()]
+        elif pos == start:
+            # 直接新开时已有 env -u 包装，只沿用已核实的进程参数，不保存该包装。
+            env = _ENV_UNSET.match(command, pos)
+            if _literal_codex(command[env.end() if env else pos:]):
+                return None
+    if reject_multiple:
+        raise ValueError("无法核实 Codex 的环境设置或 exec 启动命令")
+    return None
 
 
 _LAUNCH_FAMILIES = frozenset({

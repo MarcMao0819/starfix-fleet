@@ -16,8 +16,11 @@ TMUX_HANGUP_COMMANDS = {
     "kill-session": "tmux kill-session",
     "kill-server": "tmux kill-server",
     "respawn-pane": "tmux respawn-pane -k",
+    "startup-no-process": "tmux kill-session",  # startup removes a session its failed respawn left empty
 }
 TMUX_PANE = re.compile(r"([1-9][0-9]*)\|([01])\|([01])")
+# A stop also accepts pane_pid -1 or 0: a live pane whose respawn could not start a process.
+TMUX_STOP_PANE = re.compile(r"(0|-?[1-9][0-9]*)\|([01])\|([01])")
 
 COMMAND_WORDS = {
     "tmux": ({"-C", "-CC", "attach", "attach-session", "list-panes", "-a", ";",
@@ -85,6 +88,12 @@ def record_tmux_stop(pids, script, action, *, member=None, root=None):
                    member=member, root=root, action=action, signal_source="tmux")
 
 
+def record_tmux_no_process(panes, script, action, *, member=None, root=None):
+    # Live panes with pane_pid <= 0 hold no process, so the stop signals nothing.
+    _append_row("none", [], script, TMUX_HANGUP_COMMANDS[action], member=member, root=root,
+                action=action, signal_source="tmux", no_process_panes=panes)
+
+
 def record_iterm_close(pids, script, *, member=None, root=None):
     # The SDK requests closure without naming the signal or confirming delivery.
     return _record(pids, None, script, "iTerm async_close(force=True)", member=member, root=root,
@@ -98,11 +107,18 @@ def _record(pids, sig, script, command, *, member=None, root=None, action=None, 
         raise ValueError("signal audit requires positive target PIDs")
     if sig == 0:
         return True
+    _append_row("unknown" if sig is None else signal.Signals(sig).name, list(pids), script, command,
+                member=member, root=root, action=action, signal_source=signal_source)
+    return True
+
+
+def _append_row(signal_name, pids, script, command, *, member=None, root=None, action=None,
+                signal_source=None, no_process_panes=None):
     row = {
         "time": datetime.now(ZONE).isoformat(timespec="milliseconds"),
         "timezone": ZONE.key,
-        "signal": "unknown" if sig is None else signal.Signals(sig).name,
-        "pids": list(pids),
+        "signal": signal_name,
+        "pids": pids,
         "script": Path(script).name,
         "command": command[:300],
     }
@@ -110,11 +126,12 @@ def _record(pids, sig, script, command, *, member=None, root=None, action=None, 
         row["action"] = action
     if signal_source:
         row["signal_source"] = signal_source
+    if no_process_panes:
+        row["no_process_panes"] = no_process_panes
     member = member or os.environ.get("FLEET_MEMBER_KEY")
     if member:
         row["member"] = member
     append_event(_audit_root(root), "kill.log", row)
-    return True
 
 
 def signal_pid(pid, sig, script, command):
@@ -148,28 +165,51 @@ def signal_child(proc, sig, script, command, *, member=None):
         return proc.send_signal(sig)
 
 
-def tmux_stop_targets(listing, *, include_linked=False):
-    """Require a complete snapshot before selecting panes affected by the stop."""
+def tmux_stop_panes(listing, *, include_linked=False):
+    """Require a complete snapshot; return the affected PIDs and the affected live panes with no process."""
     rows = listing.splitlines()
     if not rows:
         raise ValueError("empty tmux pane snapshot")
-    pids = set()
+    pids, no_process = set(), 0
     for row in rows:
-        match = TMUX_PANE.fullmatch(row)
+        match = TMUX_STOP_PANE.fullmatch(row)
         if not match:
             raise ValueError("invalid tmux pane snapshot")
         pid, linked, dead = match.groups()
         if dead == "0" and (include_linked or linked == "0"):
-            pids.add(int(pid))
-    return sorted(pids)
+            if int(pid) > 0:
+                pids.add(int(pid))
+            else:
+                no_process += 1
+    return sorted(pids), no_process
+
+
+def tmux_stop_targets(listing, *, include_linked=False):
+    """Select panes affected by the stop; every pane in the snapshot must name a positive PID."""
+    if not all(map(TMUX_PANE.fullmatch, listing.splitlines())):
+        raise ValueError("invalid tmux pane snapshot")
+    pids, _ = tmux_stop_panes(listing, include_linked=include_linked)
+    return pids
 
 
 if __name__ == "__main__":
     caller, action, *members = sys.argv[1:]
     try:
-        targets = tmux_stop_targets(sys.stdin.read(), include_linked=action == "kill-server")
-        if action == "respawn-pane" and len(targets) != 1:
-            raise ValueError("expected one live placeholder")
-        record_tmux_stop(targets, caller, action, member=members[0] if members else None)
+        listing, member = sys.stdin.read(), members[0] if members else None
+        if action == "respawn-pane":
+            targets = tmux_stop_targets(listing)
+            if len(targets) != 1:
+                raise ValueError("expected one live placeholder")
+            record_tmux_stop(targets, caller, action, member=member)
+        elif action == "startup-no-process":
+            targets, no_process = tmux_stop_panes(listing)
+            if targets or no_process != 1:
+                raise ValueError("expected one live pane without a process")
+            record_tmux_no_process(no_process, caller, action, member=member)
+        else:
+            targets, no_process = tmux_stop_panes(listing, include_linked=action == "kill-server")
+            record_tmux_stop(targets, caller, action, member=member)
+            if no_process:
+                record_tmux_no_process(no_process, caller, action, member=member)
     except (ValueError, OSError):
         sys.exit("无法核实或记录 tmux 目标窗格")

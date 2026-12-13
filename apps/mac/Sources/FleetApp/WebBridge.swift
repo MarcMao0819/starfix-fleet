@@ -705,14 +705,14 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                                   "message":"【负责人答】" + question.stem + " → " + raw]
         var result = (status: "failed", queuedFor: Optional<String>.none)
         var deliveryAttempted = false
-        MatterJournal.perform(body, env: env, deliverSupplement: {
+        MatterJournal.perform(body, env: env, terminalQuestion: question.fromTerminal, deliverSupplement: { recipient in
             guard self.supplementQuestion?(qid, key) == question else { return "failed" }
             deliveryAttempted = true
             if question.fromTerminal, let option = question.options.first(where: { $0.value == "other" }) {
                 let ok = await question.deliver(to: self.env, option: option, text: text)
                 result = (ok ? "delivered" : "failed", nil)
             } else {
-                result = await self.send(id: id, text: text, plainText: plainText, to: key)
+                result = await self.send(id: id, text: text, plainText: plainText, to: recipient)
             }
             return result.status.replacingOccurrences(of: "desktop-", with: "")
         }, onOutcome: { outcome in
@@ -721,6 +721,8 @@ final class WebBridge: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
             let finalStatus: String
             if outcome == .saveFailed {
                 finalStatus = "answer-save-failed"
+            } else if outcome == .answered && !deliveryAttempted {
+                finalStatus = "answer-saved"
             } else if outcome != .answered && (accepted || !deliveryAttempted) {
                 finalStatus = !deliveryAttempted ? "answer-save-failed" : "unconfirmed"
             } else {

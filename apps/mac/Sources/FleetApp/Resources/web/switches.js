@@ -39,6 +39,7 @@
       model: '模型', effort: '推理强度', handoff: '自动交接',
       on: '开启', off: '关闭', unknown: '未知', unset: '未设置（照管家名单）', unavailable: '暂时不能在这里修改',
       unwatched: '没在盯', stopped: '交接管家没在跑',
+      windowUnknown: '上下文窗口不明', windowConflict: '窗口上限冲突，已暂停通知',
       line: '交接线', follow: '跟全队', ownLine: '自己的线（不跟全队）', openFirst: '先打开自动交接',
       notPicked: '开关已开，管家暂时没接上', unsetNotPicked: '管家暂时没接上',
       lineSaved: '已保存，约 1 分钟内生效',
@@ -52,6 +53,7 @@
       model: 'Model', effort: 'Reasoning effort', handoff: 'Auto handoff',
       on: 'On', off: 'Off', unknown: 'Unknown', unset: 'Not set (use the steward’s list)', unavailable: 'Unavailable here',
       unwatched: 'Not watching', stopped: 'Handoff steward is stopped',
+      windowUnknown: 'Context window unknown', windowConflict: 'Context limits disagree. Handoff notices paused.',
       line: 'Handoff line', follow: 'Follow the fleet', ownLine: 'Own line (not following fleet)', openFirst: 'Turn on auto handoff first',
       notPicked: 'Auto handoff is on; the steward has not picked it up yet',
       unsetNotPicked: 'The steward has not picked it up yet',
@@ -438,6 +440,8 @@
     if (!handoff.disabled && handoffStatus === 'watching') {
       handoff.status = watchingLine(handoffMeter, lang);
       handoff.idle = idleText(handoffMeter, lang);
+    } else if (!handoff.disabled && handoffStatus === 'window_unknown') {
+      handoff.status = (handoffMeter?.window_conflict ? words.windowConflict : words.windowUnknown) || words.unknown;
     } else if (!handoff.disabled && (handoffStatus === 'unwatched' || handoffStatus === 'stopped')) {
       handoff.status = words[handoffStatus];
     }
@@ -450,7 +454,7 @@
       const value = shownPercent(lineChange, handoffPercent);
       const watching = handoffStatus === 'watching';
       // Unset leaves it to the steward's list, so only a saved "off" asks to turn the switch on.
-      const why = watching ? '' : saved === false ? words.openFirst
+      const why = watching ? '' : handoffStatus === 'window_unknown' ? handoff.status : saved === false ? words.openFirst
         : saved === true ? words.notPicked : words.unsetNotPicked;
       const ownLine = isStewardOwnLine({
         handoffPercent, handoffTokens, handoffMeter, handoffFixed, memberName, memberKey, lineChange,

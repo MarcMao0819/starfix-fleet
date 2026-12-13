@@ -29,6 +29,7 @@ def run(browser, screenshots):
     composer = page.locator("#memberComposer")
     controls = composer.locator(".composer-extras")
     expect(controls).to_contain_text("Fable 5.2")
+    page.locator("#memberModelBtn").click()
     expect(controls.get_by_role("switch")).to_be_checked()
     expect(controls.locator("select")).to_have_value("50")
     height = composer.bounding_box()["height"]
@@ -69,6 +70,16 @@ def run(browser, screenshots):
                 "width": rect["width"]+max(0, edges["right"])+16,
                 "height": rect["height"]+max(0, edges["bottom"])+20})
         assert max(edges.values()) <= 0, f"交接控件越过输入框边框 {edges}"
+    for conflict, message in ((False, 'Context window unknown'),
+                              (True, 'Context limits disagree. Handoff notices paused.')):
+        page.evaluate("""conflict => {
+            const member = Fleet.state.board.members[0];
+            Fleet.receiveBoard({...Fleet.state.board, members: [{...member, handoff_status:'window_unknown',
+                handoff_meter:{window_unknown:true, window_conflict:conflict}}]});
+        }""", conflict)
+        expect(controls).to_contain_text(message)
+        if screenshots:
+            composer.screenshot(path=screenshots / ('窗口冲突.png' if conflict else '窗口不明.png'))
     page.close()
 
 

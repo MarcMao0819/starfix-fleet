@@ -422,6 +422,16 @@ class Machine(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(window.typed('：本会话上下文已用')), 2)
 
     # ---- 阈值
+    async def test_bare_claude_ids_keep_legacy_percent_notifications(self):
+        for model in ('claude-opus-5-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'):
+            with self.subTest(model=model):
+                env = Env(self)
+                window = env.add(A, 'old-a', 90, tokens=180_000, window=200_000, model=model)
+                await env.tick()
+                self.assertEqual(env.phase('captain'), 'NOTIFIED')
+                self.assertEqual(len(window.sent), 2)
+                self.assertIn('90%', window.typed('：本会话上下文已用')[0])
+
     async def test_fable_uses_measured_tokens_and_its_model_window(self):
         env = self.env
         env.defaults['threshold'] = {'percent': 40}

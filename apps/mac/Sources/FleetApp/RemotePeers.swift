@@ -261,7 +261,7 @@ enum PeerCommand {
             let job = Job()
             job.process.executableURL = python
             job.process.arguments = [script.path] + arguments
-            var environment = ProcessInfo.processInfo.environment
+            var environment = FleetEnv.childEnvironment
             environment["FLEET_HOME"] = fleetHome.path
             job.process.environment = environment
             job.process.standardInput = job.stdin
@@ -318,24 +318,32 @@ enum PeerLog {
                   value["peer_id"] as? String == peerID,
                   let direction = value["dir"] as? String, directions.contains(direction) else { continue }
             let code = (value["code"] as? String).map { String($0.prefix(80)) } ?? ""
-            rows.append([
+            var row = [
                 "ts": (value["ts"] as? String).map { String($0.prefix(40)) } ?? "",
                 "dir": direction,
                 "code": code,
                 "preview": (value["preview"] as? String).map { String($0.prefix(80)) } ?? "",
-            ])
+            ]
+            if direction == "push" { row["app_version"] = UpdateVersion.publicVersion(value["app_version"] as? String) }
+            rows.append(row)
         }
         return rows
     }
 }
 
-/// The build number advertised by the local release manifest.
-enum ReleaseBuild {
-    static func read(_ manifest: URL) -> String? {
+/// 本机发布清单中的构建号及可选的对外版本。
+struct ReleaseBuild {
+    let build: String
+    let version: String?
+
+    static func read(_ manifest: URL) -> ReleaseBuild? {
         guard let data = try? Data(contentsOf: manifest),
               let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        if let number = value["build"] as? Int, number > 0 { return String(number) }
-        if let text = value["build"] as? String, text.range(of: #"^[0-9]{1,9}$"#, options: .regularExpression) != nil { return text }
+        let version = UpdateVersion.publicVersion(value["version"] as? String)
+        if let number = value["build"] as? Int, number > 0 { return Self(build: String(number), version: version) }
+        if let text = value["build"] as? String, text.range(of: #"^[0-9]{1,9}$"#, options: .regularExpression) != nil {
+            return Self(build: text, version: version)
+        }
         return nil
     }
 }

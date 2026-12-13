@@ -556,6 +556,11 @@ hand_long_cursor_message() {
   if [ "${FLEET_STEWARD_SEND:-}" = 1 ] && [[ "$MSG" =~ ^(\[CTX#[[:xdigit:]]{6}\])[[:space:]] ]]; then
     marker="${BASH_REMATCH[1]} "
   fi
+  # 回执与重放用已核过抬头的原话，只有送进 Cursor 输入框的内容换为文件引用。
+  if [ "${FLEET_ROOM:-}" = 1 ]; then
+    cursor_room_text="$MSG"
+    cursor_room_keyword="$KW"
+  fi
   MSG="${marker}完整读 ${file} 照做。"
   KW="${MSG: -48}"
 }
@@ -714,8 +719,8 @@ finish_unknown_target() {
   if [ -z "$vendor" ]; then
     case "$CLI" in claude) vendor=Claude ;; agy) vendor=agy ;; codex) vendor=Codex ;; esac
   fi
-  if [ -n "$binding" ] && ident="$(printf '%s' "$MSG" | python3 -B "$COMPOSER_DIR/../deferred_send.py" enqueue \
-      "$dispatch_backend" "$dispatch_target" "$endpoint" "$CLI" "$vendor" "$binding" "$KW" "$dispatch_source" 2>/dev/null)"; then
+  if [ -n "$binding" ] && ident="$(printf '%s' "${cursor_room_text:-$MSG}" | python3 -B "$COMPOSER_DIR/../deferred_send.py" enqueue \
+      "$dispatch_backend" "$dispatch_target" "$endpoint" "$CLI" "$vendor" "$binding" "${cursor_room_keyword:-$KW}" "$dispatch_source" 2>/dev/null)"; then
     finish_send 0 deferred "QUEUED local id=$ident"
   fi
   finish_send 2 queue-write-failed QUEUE_WRITE_FAILED

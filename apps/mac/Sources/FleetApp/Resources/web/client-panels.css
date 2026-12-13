@@ -511,6 +511,7 @@ body.client-page .doc-pre {
   border: 1px solid var(--line); border-radius: var(--module-radius, 6px); padding: 2px var(--module-pad, 6px);
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left;
 }
+#remoteHosts .peer-card button.peer-push { white-space: normal; overflow-wrap: anywhere; }
 #remoteHosts .peer-card button:disabled { opacity: .5; cursor: default; }
 #remoteHosts .peer-card :is(.peer-register, .peer-refresh) { display: block; margin-top: var(--module-pad-small, 4px); }
 #remoteHosts .peer-pick { display: block; width: 100%; max-width: 100%; font: inherit; color: var(--ink); background: var(--win, var(--bg)); border: 1px solid var(--line); border-radius: var(--module-radius, 6px); }

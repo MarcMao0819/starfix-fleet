@@ -140,14 +140,16 @@ struct RailPeersTests {
         }
         poller.onPeers = { delivered.append($0) }
         poller.start(boardURL: URL(string: "http://127.0.0.1:1/")!)
-        let limit = Date().addingTimeInterval(15)
-        while delivered.count < 2 && Date() < limit { try await Task.sleep(for: .milliseconds(10)) }
+        let received = try await AppTestWait.until { delivered.count >= 2 }
         poller.stop()
+        try #require(received)
         #expect(urls.first?.absoluteString == "http://127.0.0.1:1/api/peer-chat/peers")
         #expect(delivered.first?.map(\.id) == ["card-a", "up-0011223344556677"])
         #expect(delivered.count == 2 && delivered[1] == [], "an empty answer clears, unreadable ones are skipped")
         let calls = urls.count
-        try await Task.sleep(for: .milliseconds(120))
+        // 观察完整的四个轮询周期，期间一旦又取数就失败。
+        let calledAgain = try await AppTestWait.until(timeout: .milliseconds(120)) { urls.count != calls }
+        #expect(!calledAgain)
         #expect(urls.count == calls, "stop ends polling")
         #expect(PeerRailPoller.interval == .seconds(5))
     }
@@ -205,8 +207,7 @@ extension RailPeersTests {
         }
         engine.openImmediately()
         hover(engine.rows[0])
-        let deadline = Date().addingTimeInterval(5)
-        while !engine.cardOn && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(try await AppTestWait.until { engine.cardOn })
         try #require(engine.cardOn && engine.cardKey == captain.key)
         try #require(!canvas.cardArea.isNull)
         hover(engine.rows[1])

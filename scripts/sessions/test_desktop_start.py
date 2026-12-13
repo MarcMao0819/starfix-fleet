@@ -66,13 +66,18 @@ class DesktopStartTests(unittest.TestCase):
 
         send_script = FILE.with_name("send-desktop.py")
         template = "\n\t　{}\n署名 {{【负责人·聊天室】}}\n\n"
-        for flagged in (False, True):
-            with self.subTest(flagged=flagged):
-                ident = "desk-room" if flagged else "desk-relay"
-                original = template.format("【负责人·聊天室】")
-                expected = template.format("【负责人·聊天室】" if flagged else "【转述·聊天室】")
+        for ident, flagged, tail, env_id, valid in (
+                ("desk-room", True, "desk-room", "desk-room", True),
+                ("desk-relay", False, "desk-relay", "desk-relay", False),
+                ("desk-wrong", True, "other", "desk-wrong", False),
+                ("desk-missing", True, "", "desk-missing", False),
+                ("desk-id", True, "other", "other", False)):
+            with self.subTest(ident=ident):
+                command = f"回话：local-say.py --room --from sample - --re {tail}" if tail else ""
+                original = template.format("【负责人·聊天室】") + command
+                expected = template.format("【负责人·聊天室】" if valid else "【转述·聊天室】") + command
                 env = dict(FLEET_TEST_ISOLATED="1", FLEET_HOME=str(self.root), FLEET_TABLE=str(self.table),
-                           FLEET_DISPATCH_SOURCE="client", FLEET_DELIVERY_ID=ident,
+                           FLEET_DISPATCH_SOURCE="client", FLEET_DELIVERY_ID=env_id,
                            FLEET_ROOM="1" if flagged else "")
                 with patch.dict(os.environ, env), patch.object(sys, "argv", [
                         str(send_script), "codex", self.sid, original, ident]), \
@@ -82,7 +87,7 @@ class DesktopStartTests(unittest.TestCase):
                 send.assert_called_once()
                 self.assertEqual(send.call_args.args[2], expected)
                 self.assertEqual(out.getvalue().splitlines(), ["DELIVERED", "ALREADY_DELIVERED"])
-                self.assertIs(load(self.root, ident)["room"], flagged)
+                self.assertIs(load(self.root, ident)["room"], valid)
 
     def test_create_local_and_send_once(self):
         row = self.add(self.args + ["--brief", "第一句"])

@@ -255,6 +255,27 @@ test('a snapshot without chat drops receipts for rows that left view', t => {
   assert.deepEqual(status([row('gone')]), [undefined]);
 });
 
+test('timeline copies stage fields and leaves old rows unchanged', t => {
+  const { row, board } = client(t);
+  const items = board([
+    row('old'),
+    row('new', 'pilot', { deliveryStatus: 'delivered', deliveryStage: 'written', deliveryEvidence: 'transcript' }),
+    row('screen', 'pilot', { deliveryStatus: 'delivered', deliveryStage: 'delivered', deliveryEvidence: 'screen' }),
+    row('wait', 'pilot', { deliveryStatus: 'queued', deliveryStage: 'queued', deliveryQueue: 'cli', deliveryEvidence: 'desktop' }),
+  ]);
+  assert.equal(items[0].deliveryStage, undefined);
+  assert.equal(items[0].deliveryEvidence, undefined);
+  assert.equal(items[0].deliveryQueue, undefined);
+  assert.equal(items[1].deliveryStatus, 'delivered');
+  assert.equal(items[1].deliveryStage, 'written');
+  assert.equal(items[1].deliveryEvidence, 'transcript');
+  assert.equal(items[1].deliveryQueue, undefined);
+  assert.equal(items[2].deliveryEvidence, 'screen');
+  assert.equal(items[3].deliveryStage, 'queued');
+  assert.equal(items[3].deliveryQueue, 'cli');
+  assert.equal(items[3].deliveryEvidence, 'desktop');
+});
+
 test('only explicit owner rows use the native receipt and their supplied board state wins', t => {
   const { Fleet, send, reply, row, status } = client(t);
   send('verified');
@@ -270,4 +291,16 @@ test('only explicit owner rows use the native receipt and their supplied board s
 test('reopening the client displays projected direct delivery history in both languages', () => {
   const script = fileURLToPath(new URL('./delivery-reopen-browser.py', import.meta.url));
   execFileSync('python3', [script], { timeout: 45000 });
+});
+
+test('看板队列覆写为失败、撤回或不再跟踪时丢弃旧阶段字段', t => {
+  const { Fleet, row } = client(t);
+  const failed = new Set([Fleet.deliveryKey('pilot', 'q-fail')]);
+  for (const status of ['pending-local', 'queue-failed', 'failed', 'recalled', 'untracked']) {
+    const board = { chat: [row('q-fail', 'pilot', { deliveryStatus: status, deliveryStage: 'queued',
+      deliveryQueue: 'deferred', deliveryEvidence: 'transcript' })] };
+    const [item] = Fleet.buildTimeline(board, 'zh', status === 'pending-local' ? failed : undefined);
+    assert.equal(item.deliveryStatus, status === 'pending-local' ? 'queue-failed' : status);
+    for (const field of ['deliveryStage', 'deliveryEvidence', 'deliveryQueue']) assert.equal(field in item, false);
+  }
 });

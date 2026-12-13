@@ -33,6 +33,22 @@ struct AppUpdateTests {
         #expect(!UpdateVersion.isNewer(remote: 3, local: 4))
     }
 
+    @Test("新清单显示版本和构建号，旧清单仍按原构建号比较")
+    func publicVersionIsOptional() throws {
+        let released = try manifest(extra: #","version":"3.4.5""#)
+        #expect(released.version == "3.4.5")
+        #expect(released.build == 8)
+        #expect(UpdateVersion.display(released.version, build: released.build, language: "en") == "3.4.5 (8)")
+        #expect(UpdateCopy.menuTitle(language: "zh", availableBuild: 8, version: released.version) == "有新版本 3.4.5（8）…")
+        #expect(UpdateCopy.upToDate(language: "zh", current: "3.4.5（8）").contains("3.4.5（8）"))
+        for field in ["", #","version":42"#, #","version":"3.4.5\nextra""#, #","version":"3.4""#] {
+            let legacy = try manifest(extra: field)
+            #expect(legacy.version == nil)
+            #expect(legacy.build == 8)
+            #expect(UpdateCopy.menuTitle(language: "zh", availableBuild: legacy.build, version: legacy.version) == "有新版本（8）…")
+        }
+    }
+
     @Test("版本说明坏了或缺字段就拒绝")
     func manifestRejectsBrokenPayloads() throws {
         let good = try manifest()

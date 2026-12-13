@@ -1,8 +1,5 @@
-// A queued message orbits until its delivery state settles.
-// 那笔提交里带的「测试」只有 paper-plane-browser.py：仓里没有 .test.mjs 带它，test.sh 只跑 swift test，
-// 等于没跑；在它自己的提交上把 paper-plane.js 的改动整笔还原、整组跑一遍也没红。
-// 钉住的规矩：绕飞上限 orbitMs 只管发送中的（holding，绕够就停泊省电）；
-// 排队的不设气泡位（宿主没给 queueParking）就一直绕，直到送达、失败或被追回，也不为它留省电计时器。
+// orbitMs 只管发送中的飞机（holding，绕够就停泊省电）。
+// 排队的用同一个图标停住，即使宿主没给气泡旁的停车位。
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -22,7 +19,7 @@ test('余量的算法没变：计时器定在 max(30, 到点还差的毫秒数 +
   assert.match(source, /win\.setTimeout\(settle, Math\.max\(30, wake - win\.performance\.now\(\) \+ 10\)\)/);
 });
 
-// 这一刻每架该不该停泊：只有发送中的会停，而且要绕够上限（再加余量）才停；排队的永远不停。回对不上的说明。
+// 排队的在飞完起飞动画后就停住。发送中的按原来的上限和余量检查。
 function mismatches(page, fleet, orbitMs) {
   const now = page.win.performance.now();
   const bad = [];
@@ -31,7 +28,9 @@ function mismatches(page, fleet, orbitMs) {
     if (!el) { bad.push(`${plane.id} 没画出来`); continue; }
     const parked = el.classList.contains('is-parked');
     const age = now - plane.since;
-    const wrong = plane.queued || orbitMs === 0 || age < orbitMs ? parked : age >= orbitMs + WAKE_MIN ? !parked : false;
+    const wrong = plane.queued ? !parked
+      : orbitMs === 0 || age < orbitMs ? parked
+      : age >= orbitMs + WAKE_MIN && !parked;
     if (wrong) {
       bad.push(`${plane.id}（${plane.queued ? '排队' : '发送中'}，起飞后 ${age}ms，上限 ${orbitMs}ms）${parked ? '停泊了' : '还在绕'}`);
     }
@@ -44,7 +43,30 @@ async function settle(page) {
   await page.flush();
 }
 
-test('最小的例子：发送中的绕够 1 秒停泊，排队的一直绕，也不为它留省电计时器', async () => {
+test('排队停泊后保留独立点击位置，窄输入框换行也不重叠', async () => {
+  for (const width of [400, 140]) {
+    const page = makePage();
+    const r = rig(page);
+    const anchor = page.doc.createElement('div', { left: 30, top: 600, width, height: 60 });
+    page.doc.body.appendChild(anchor);
+    const points = [];
+    for (let i = 0; i < 8; i++) {
+      const id = 'waiting-' + i;
+      assert.equal(r.planes.launch(id, { ...launchInfo(r), anchor }), true);
+      r.planes.status(id, 'queued');
+      await settle(page);
+      const el = page.plane(id);
+      assert.equal(el.classList.contains('is-parked'), true);
+      const point = page.spot(el);
+      assert.ok(point.x >= 30 && point.x <= 30 + width);
+      for (const other of points) assert.ok(Math.hypot(point.x - other.x, point.y - other.y) > 44);
+      points.push(point);
+    }
+    assert.equal(r.planes.stats().running, 0);
+  }
+});
+
+test('发送中的绕够 1 秒停泊，排队的一落位便停住且没有省电计时器', async () => {
   const page = makePage();
   const r = rig(page, { orbitMs: 1000 });
   assert.equal(r.planes.launch('sending', launchInfo(r)), true);
@@ -55,20 +77,22 @@ test('最小的例子：发送中的绕够 1 秒停泊，排队的一直绕，�
   const queued = page.plane('queued');
   assert.ok(sending && queued, '两架都画出来了');
   assert.equal(sending.classList.contains('is-parked'), false, '还没绕够：发送中的也在绕');
-  assert.equal(queued.classList.contains('is-parked'), false);
+  assert.equal(queued.classList.contains('is-parked'), true);
+  assert.equal(queued.children[0].children[0].className, 'pp-glyph');
 
   page.tick(1500);
   await settle(page);
   assert.equal(sending.classList.contains('is-parked'), true, '发送中的绕够（加余量）停泊');
-  assert.equal(queued.classList.contains('is-parked'), false, '排队的没排到气泡位，绕够了也不停');
-  assert.ok(r.planes.stats().running >= 1, '排队的那架还在绕');
+  assert.equal(queued.classList.contains('is-parked'), true, '没有气泡位，排队图标也停住');
+  assert.equal(r.planes.stats().running, 0, '两架都已停住');
 
   page.tick(60000);
   await settle(page);
-  assert.equal(queued.classList.contains('is-parked'), false, '再过一分钟也不停');
+  assert.equal(page.plane('queued'), queued, '仍是原来的图标');
+  assert.equal(queued.classList.contains('is-parked'), true, '再过一分钟仍停住');
   assert.equal(queued.dataset.phase, 'queued');
 
-  // 只剩一架排队的：不该有省电计时器等它（它不会因为绕够而停）。
+  // 只剩一架排队的：它已经停住，不需要省电计时器。
   r.planes.status('sending', 'delivered');
   await settle(page);
   await settle(page);
@@ -80,10 +104,11 @@ test('最小的例子：发送中的绕够 1 秒停泊，排队的一直绕，�
   assert.equal(one.planes.stats().timers, 0, '不为排队的留省电计时器');
   solo.tick(1500);
   await settle(solo);
-  assert.equal(solo.plane('only-queued').classList.contains('is-parked'), false);
+  assert.equal(solo.plane('only-queued').classList.contains('is-parked'), true);
+  assert.equal(one.planes.stats().running, 0);
 });
 
-test(`绕飞上限只管发送中的（${CASES} 组固定种子）：排队的不设气泡位就一直绕`, async () => {
+test(`绕飞上限只管发送中的（${CASES} 组固定种子）：排队的即使没有气泡位也停住`, async () => {
   for (let seed = FIRST_SEED; seed < FIRST_SEED + CASES; seed += 1) {
     const random = rng(seed);
     const orbitMs = random.pick([0, 120, 600, 2000]);

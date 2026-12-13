@@ -198,6 +198,9 @@ def instant(value):
 
 
 def append(folder, actor, args, kind, roster=None):
+    member = (roster or {}).get(actor) or {}
+    if kind in ("ask", "alert") and member.get("role") == "crew":
+        raise ValueError("舰员不提题，写请示交舰长")
     if kind == "ask" and getattr(args, "private", False):
         return append_private(folder.parent, actor, args)
     ident = args.id or uuid.uuid4().hex
@@ -290,7 +293,7 @@ def append(folder, actor, args, kind, roster=None):
                 fields = dict(fingerprint=fingerprint(fields),
                               missing=sorted(k for k, v in fields.items() if last_plain.get(k) != v),
                               privateFields=sorted(k for k, v in fields.items() if PRIVATE.search(v)))
-            lead = ((roster or {}).get(actor) or {}).get("captain") or actor
+            lead = member.get("captain") or actor
             groups = matters.read(folder / "imported" / "legacy.json").get("groups", [])
             fields["line"] = next((g["line"] for g in groups if g["kind"] == "line" and g.get("member") == lead), lead)
             kind = "held"

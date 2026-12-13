@@ -182,6 +182,24 @@ class BoardData(unittest.TestCase):
         board.apply_member_live(payload, {'gone': {'status': 'exited'}, 'quiet': {'status': 'idle'}})
         self.assertEqual([item['live'] for item in payload['members']], ['exited', 'idle'])
 
+    def test_live_hint_is_copied_and_no_status_stays_unknown(self):
+        payload = {'members': [{'key': 'unread'}, {'key': 'working'}, {'key': 'bare'}]}
+        board.apply_member_live(payload, {
+            'unread': {'status': None, 'basis': 'ax', 'ax_error': 'hidden', 'hint': 'Gemini 窗口被隐藏或不在当前桌面'},
+            'working': {'status': 'busy', 'since': 1700000123, 'hint': 'Starfix 没有辅助功能权限，Gemini 后台发话用不了'},
+            'bare': {'basis': 'ax', 'hint': 'Gemini 窗口被隐藏或不在当前桌面'},
+        })
+        self.assertEqual([(item['live'], item.get('live_hint')) for item in payload['members']],
+                         [(None, 'Gemini 窗口被隐藏或不在当前桌面'),
+                          ('busy', 'Starfix 没有辅助功能权限，Gemini 后台发话用不了'),
+                          (None, 'Gemini 窗口被隐藏或不在当前桌面')])
+
+    def test_states_without_a_hint_carry_no_live_hint(self):
+        payload = {'members': [{'key': key, 'live_hint': '旧提示'} for key in ('busy', 'idle', 'exited')]}
+        board.apply_member_live(payload, {key: {'status': key} for key in ('busy', 'idle', 'exited')})
+        self.assertEqual([item['live'] for item in payload['members']], ['busy', 'idle', 'exited'])
+        self.assertFalse(any('live_hint' in item for item in payload['members']))
+
     def test_live_vendor_fields_come_from_the_shared_lookup_or_the_roster(self):
         payload = {'members': [{'key': 'swap', 'vendor': 'claude'}, {'key': 'shell', 'vendor': 'claude'},
                                {'key': 'gone'}, {'key': 'cloud', 'execution_location': 'cloud'}]}

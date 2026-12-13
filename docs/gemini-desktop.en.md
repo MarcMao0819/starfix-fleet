@@ -46,4 +46,22 @@ The folder must already exist; otherwise the command fails with "Folder not foun
 - **Withdrawal**: While a message is still waiting in `inbox/`, dragging its paper plane back into the composer or running `fleet-member.py recall <id>` withdraws it and restores the text.
 - **Heartbeats and lease recovery**: `wait_for_task` returns `idle_retry` within 20 seconds when idle so desktop MCP calls never hit client timeouts; `report_progress` extends the active lease, expired leases return to `inbox/`, and `complete_task` records outcomes and delivered files in `done/` or `failed/`.
 
+## Sending from a Terminal
+
+When a Gemini desktop member has a bound `gemini_chat_title` for background Accessibility (AX) delivery, running `send-desktop.py` from tmux or another terminal usually lacks Starfix's Accessibility permission because macOS attributes that permission to the launching app. Use the standard entry point directly:
+
+```sh
+FLEET_HOME="$FLEET_DIR" python3 scripts/send-desktop.py gemini "$SESSION_ID" "message body" "$REQUEST_ID"
+```
+
+- **Queueing and board relay**: When a non-Starfix caller (such as a tmux or terminal session) gets an Accessibility permission error from background delivery in `gemini_desktop.send()`, it no longer fails immediately. Instead, it enqueues the message onto that session's AX queue under `<request_id>` so the Starfix-launched board can drain and deliver it on its 30-second cycle. Request IDs must match the shared safe ID rule (starts with an ASCII letter or digit, followed by letters, digits, `.`, `_`, or `-`, length 1–80, with identical validation for sending and querying and no implicit trimming). Starfix's own app path (matched only when `FLEET_DISPATCH_SOURCE=client` and `FLEET_DELIVERY_ID` equals `<request_id>`) and board path keep their existing behavior, and all other errors (such as a title mismatch or non-empty composer draft) still fail immediately.
+- **Send command output**: When enqueued, the send command itself prints only `QUEUED` (`DELIVERED` on immediate delivery, or `ALREADY_DELIVERED` when resending the same ID and text after delivery).
+- **Read-only receipt lookup**: Pass `--receipt` before `<vendor>` (so message text like `--receipt` is never intercepted) to query the current stage from existing queues and receipts without creating new storage, writing files, or triggering a drain:
+
+```sh
+FLEET_HOME="$FLEET_DIR" python3 scripts/send-desktop.py --receipt gemini "$SESSION_ID" "$REQUEST_ID"
+```
+
+- **Receipt command output**: The receipt query prints the stage together with its detail—`QUEUED 已排队：等看板代投` while waiting for the board (or the current wait note if the board later observes busy, hidden, offline, or missing composer), `DELIVERED 已送到会话` once delivered (for MCP tasks, any task ever claimed counts as delivered, with a separate note if its lease was reclaimed), `FAILED 失败：<reason>` if board delivery failed, timed out, or the queued task was cleared, and `UNCONFIRMED <detail>` when the native queue is temporarily unreadable (never failing solely due to missing read permissions).
+
 [中文](gemini-desktop.md)

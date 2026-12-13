@@ -100,7 +100,7 @@ def worktree_picker(highlight=1):
 
 
 class CodexClearProofTests(UniversalStewardCase):
-    """九号车 Codex：/new 只回 DELIVERED，新号只在目标终端的产品状态栏里。"""
+    """Codex：/new 只回 DELIVERED，新号只在目标终端的产品状态栏里。"""
 
     def setUp(self):
         super().setUp()
@@ -194,10 +194,15 @@ class CodexClearProofTests(UniversalStewardCase):
     # Terminal and session ownership checks
 
     def test_closed_status_tab_proves_the_first_turn_only_with_an_idle_composer(self):
+        self.check_closed_status_tab('0.175.0')
+
+    def test_short_signed_in_status_tab_proves_the_first_turn(self):
+        self.check_closed_status_tab('0.177.3')
+
+    def check_closed_status_tab(self, version):
         from steward.codex_status import panel
         sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tests/fixtures'))
         from codex_screens import codex_screen
-        version = '0.175.0'
         self.old_sid = panel(codex_screen(version, 'old-status'))[1]
         self.new_sid = panel(codex_screen(version, 'status'))[1]
 

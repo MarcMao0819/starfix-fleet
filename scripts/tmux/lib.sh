@@ -64,13 +64,15 @@ fleet_rows() {
   roster_env="$(fleet_table_env tmux/lib.sh.fleet_rows)" || return 0
   table="${table:-$roster_env}"
   [ -f "${table%.}" ] || return 0
-  FLEET_TABLE="${roster_env%.}" python3 - "${table%.}" "${BASH_SOURCE[0]%/*}/member_launch.py" <<'PY'
+  # 恢复时由调用方在名册锁内传入核准的单行快照。脚本本身走标准输入，快照走描述符 3。
+  FLEET_TABLE="${roster_env%.}" python3 - "${table%.}" "${BASH_SOURCE[0]%/*}/member_launch.py" "${2:-}" 3<&0 <<'PY'
 import json, os, sys, shlex
 from pathlib import Path
 
+sys.path.insert(0, str(Path(sys.argv[2]).resolve().parents[1]))
 path = sys.argv[1]
 try:
-    with open(path, encoding="utf-8-sig") as f:
+    with open(3 if sys.argv[3] else path, encoding="utf-8-sig") as f:
         data = json.load(f)
 except Exception:
     sys.exit(0)
@@ -78,6 +80,8 @@ except Exception:
 if not isinstance(data, dict):
     sys.exit(0)
 
+target = data.pop("_codex_target", None) if sys.argv[3] else None
+restore_args = ["--restore-codex", json.dumps(target, separators=(",", ":"))] if target else []
 for key, val in data.items():
     if not isinstance(key, str) or not key or key.startswith("_"):
         continue
@@ -89,7 +93,6 @@ for key, val in data.items():
     session = val.get("session") or ""
     direct_id = val.get("direct_id") or ""
     if direct_id and val.get("vendor") == "claude" and "resume_argv" not in val:
-        sys.path.insert(0, str(Path(sys.argv[2]).resolve().parents[1]))
         from fleet_roster import launch_words
         from tmux.session_binding import hook_settings
         words = launch_words(cmd)
@@ -101,10 +104,30 @@ for key, val in data.items():
             continue
         home = os.environ["FLEET_HOME"]
         credentials = ["FLEET_LOAD_MINIMAX_KEY=1"] if val.get("minimax_key_file") else []
-        cmd = shlex.join(["env", *credentials, "FLEET_HOME=" + home, "FLEET_MEMBER_KEY=" + key,
+        launch_args = restore_args
+        if sys.argv[3] and val.get("seat") in ("main", "pro"):
+            launch_args = ["--restore-role", str(val.get("role") or "")]
+        prefix = ""
+        if val.get("vendor") == "codex" and val.get("seat") == "codex":
+            from fleet_roster import codex_exec_prefix
+            prefix = codex_exec_prefix(cmd) or ""
+        cmd = prefix + shlex.join(["/usr/bin/env", *credentials, "FLEET_HOME=" + home, "FLEET_MEMBER_KEY=" + key,
                           "FLEET_TMUX_SOCKET=" + os.environ.get("FLEET_TMUX_SOCKET", ""),
                           "FLEET_TABLE=" + (os.environ.get("FLEET_TABLE") or os.path.join(home, "fleet-table.json")),
-                          sys.executable, sys.argv[2], val.get("seat", ""), *argv])
+                          sys.executable, sys.argv[2], *launch_args, val.get("seat", ""), *argv])
+    elif target:
+        # 原命令已经带号时保留它的环境设置，只在程序位置插入最后一次身份核对。
+        from fleet_roster import codex_exec_prefix, launch_words
+        argv = launch_words(cmd)
+        prefix = codex_exec_prefix(cmd, reject_multiple=True)
+        wrapper = [] if prefix else shlex.split(cmd)[:-len(argv)]
+        if wrapper[:1] == ["env"]:
+            wrapper[0] = "/usr/bin/env"
+        cmd = (prefix or "") + shlex.join([*wrapper, sys.executable, sys.argv[2], *restore_args, "--raw", *argv])
+    elif sys.argv[3] and isinstance(cmd, str) and cmd.lstrip(" \t").startswith(("env ", "env\t")):
+        from fleet_roster import member_vendor
+        if member_vendor(val) == "codex":
+            cmd = "/usr/bin/" + cmd.lstrip(" \t")
     elif val.get("seat") in ("main", "pro") and cmd.strip():
         try:
             words = shlex.split(cmd)

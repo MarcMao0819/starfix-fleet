@@ -6,7 +6,7 @@ import FleetCore
 final class UpdateController {
     private let context: () -> (language: String, fleetHome: String?)
     private var loop: Task<Void, Never>?
-    private(set) var availableBuild: Int?
+    private(set) var availableRelease: RemoteRelease?
     private var busy = false
     private var automaticRequest: Task<Void, Never>?
     var localUpdateObserved: (() -> Void)?
@@ -91,7 +91,7 @@ final class UpdateController {
     func stop() {
         loop?.cancel()
         loop = nil
-        availableBuild = nil
+        availableRelease = nil
         automaticRequest?.cancel()
         automaticRequest = nil
     }
@@ -136,8 +136,11 @@ final class UpdateController {
         case .unknownLocal:
             if manual { inform(UpdateCopy.unknownLocal(language: language), language: language) }
         case .upToDate:
-            availableBuild = nil
-            if manual { inform(UpdateCopy.upToDate(language: language), language: language) }
+            availableRelease = nil
+            if manual {
+                let current = LocalVersion.label(info: Bundle.main.infoDictionary ?? [:], language: language)
+                inform(UpdateCopy.upToDate(language: language, current: current), language: language)
+            }
         case .unreachable:
             if manual { inform(UpdateCopy.unreachable(language: language), language: language) }
         case .malformed:
@@ -145,14 +148,14 @@ final class UpdateController {
         case .newer(let release, let manifest):
             let snoozed = UpdateSnooze.load(homeDirectory: HomeDirectory.current())
             guard UpdatePrompt.shouldOffer(automatic: !manual, remoteBuild: release.build, snoozedBuild: snoozed) else {
-                availableBuild = nil
+                availableRelease = nil
                 return
             }
             guard manual else {
-                availableBuild = release.build
+                availableRelease = release
                 return
             }
-            availableBuild = nil
+            availableRelease = nil
             let local = testingLocalBuild ?? UpdateVersion.parse(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) ?? release.build
             let notes = await loadNotes(manifest: manifest, local: local, remote: release.build, language: language)
             guard confirm(release, language: language, notes: notes) else {
@@ -418,7 +421,8 @@ final class UpdateController {
     }
 
     private func confirm(_ release: RemoteRelease, language: String, notes: ChangelogNotes = .none) -> Bool {
-        let copy = UpdateCopy.available(language: language, builtAt: release.builtAt, mark: release.commit)
+        let label = UpdateVersion.display(release.version, build: release.build, language: language)
+        let copy = UpdateCopy.available(language: language, builtAt: release.builtAt, mark: release.commit, versionLabel: label)
         let text = Self.confirmText(copy: copy, notes: notes, language: language)
         if Self.demoOutputURL != nil {
             recordDemoDialog(kind: "confirm", text: text, confirmTitle: copy.confirm, dismissTitle: copy.dismiss, notes: notes)

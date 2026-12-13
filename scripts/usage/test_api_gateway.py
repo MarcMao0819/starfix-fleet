@@ -71,7 +71,7 @@ class MeteredSeats(unittest.TestCase):
         self.home = Path(temp.name)
         self.config = self.home / "api-allowance.json"
         self.root = self.home / "ledger"
-        self.spec = dict(start=today().isoformat(), reset=(today()+timedelta(days=10)).isoformat(),
+        self.spec = dict(ledger_bindings={}, start=today().isoformat(), reset=(today()+timedelta(days=10)).isoformat(),
                          valid_until=(today()+timedelta(days=5)).isoformat(), limit_usd="100", opening_usd="0")
         self.config.write_text(json.dumps({p: self.spec for p in API}))
         for profile in API:
@@ -120,6 +120,39 @@ class MeteredSeats(unittest.TestCase):
             self.assertEqual(self.balances(p), (Decimal(usd), 0))
         self.assertEqual(self.call("claude-api-2"), 200)
         self.assertEqual(self.balances("claude-api-1"), (Decimal(".00012"), 0))
+
+    def test_managed_switches_are_checked_again_before_forwarding(self):
+        config = json.loads(self.config.read_bytes())
+        first, second = API[:2]
+        config[first]["enabled"] = True
+        config[second]["enabled"] = False
+        config[API[-1]]["enabled"] = False
+        self.config.write_text(json.dumps(config))
+        self.gateway.managed = True
+        self.assertEqual(self.call(first), 200)
+        self.assertEqual(self.call(second), 429)
+        self.assertEqual(self.call(API[-1]), 429)
+        with self.assertRaises(Closed):
+            snapshot(API[-1], self.config, self.root)
+        config[first]["enabled"] = False
+        config[second]["enabled"] = True
+        self.config.write_text(json.dumps(config))
+        self.assertEqual(self.call(first), 429)
+        self.assertEqual(self.call(second), 200)
+        self.assertEqual(len(self.up.paths), 2)
+
+    def test_mixed_profiles_route_manual_traffic_and_block_disabled_seats(self):
+        config = json.loads(self.config.read_bytes())
+        config[API[0]]["enabled"] = True
+        config[API[1]]["enabled"] = False
+        self.config.write_text(json.dumps(config))
+        self.assertEqual(self.call(API[2]), 200)
+        self.assertEqual(self.call(API[0]), 429)
+        self.assertEqual(self.call(API[1]), 429)
+        self.gateway.managed = True
+        self.assertEqual(self.call(API[2]), 200)
+        self.assertEqual(self.call(API[0]), 200)
+        self.assertEqual(self.call(API[1]), 429)
 
     def test_terminal_sse_events_and_missing_final_usage(self):
         self.up.mode = "stream"

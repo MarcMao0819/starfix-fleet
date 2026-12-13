@@ -29,7 +29,7 @@ INJECTED = (
     "task-notification", "collaboration_message", "hook_output",
 )
 TAGS = "|".join(INJECTED)
-BLOCK = re.compile(rf"<({TAGS})(?:\s[^>]*)?>.*?(?:</\1>|\Z)", re.S | re.I)
+INJECTED_TAG = re.compile(rf"<(?:({TAGS})(?:\s[^>]*)?|/({TAGS})\s*)>", re.I)
 INTERNAL_TOOLS = {"spawn_agent", "send_input", "wait_agent", "close_agent", "resume_agent",
                   "list_agents", "interrupt_agent", "followup_task", "send_message",
                   "agent", "task", "taskoutput", "taskstop", "sendmessage", "teaminvite"}
@@ -54,9 +54,30 @@ def decode(value):
 def visible(value):
     if not isinstance(value, str):
         return ""
-    if not BLOCK.search(value):
+    if "<" not in value:
         return value if value.strip() else ""
-    return BLOCK.sub("", value)
+    # 只跟踪最外层标签的同名嵌套。外层缺少结束标签时，余下的内容仍然隐藏。
+    parts = []
+    start = depth = 0
+    for match in INJECTED_TAG.finditer(value):
+        opening, closing = match.groups()
+        name = (opening or closing).lower()
+        if not depth:
+            parts.append(value[start:match.start()])
+            outer = name
+        elif name != outer:
+            continue
+        if opening:
+            depth += 1
+        elif depth:
+            depth -= 1
+        if not depth:
+            # 孤立的结束标签也不构成可见正文。
+            start = match.end()
+    if not depth:
+        parts.append(value[start:])
+    text = "".join(parts)
+    return text if text.strip() else ""
 
 
 def content(value):
@@ -153,9 +174,17 @@ def claude_queued_content(row):
     return None
 
 
+def excluded_row(row):
+    return any(row.get(flag) for flag in ("isSidechain", "isMeta", "isSynthetic", "isCompactSummary",
+                                          "isVisibleInTranscriptOnly"))
+
+
+def excluded_message(item):
+    return item.get("isMeta") or item.get("synthetic")
+
+
 def blocks(row, vendor):
-    if any(row.get(flag) for flag in ("isSidechain", "isMeta", "isSynthetic", "isCompactSummary",
-                                      "isVisibleInTranscriptOnly")):
+    if excluded_row(row):
         return None, []
     if vendor == "codex":
         if row.get("type") != "response_item":
@@ -185,7 +214,7 @@ def blocks(row, vendor):
         item = obj(row.get("message"))
         if item.get("role", role) != role:
             return None, []
-    if role not in ("user", "assistant") or item.get("isMeta") or item.get("synthetic"):
+    if role not in ("user", "assistant") or excluded_message(item):
         return None, []
     value = item.get("content")
     if isinstance(value, str):
@@ -341,25 +370,46 @@ def message_time(value):
     return None
 
 
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_FRACTION = re.compile(r"(?<=[Tt ][0-9]{2}:[0-9]{2}:[0-9]{2})[.,]([0-9]+)(?=[+-]|\Z)")
+_OFFSET = re.compile(r"[+-](?:[01][0-9]|2[0-3])(?::?[0-5][0-9](?::?[0-5][0-9](?:[.,][0-9]+)?)?)?")
+
+
+def _bounded_ns(value):
+    return int(value) if -(1 << 63) <= value < (1 << 63) else 0
+
+
 def iso_ns(value):
     if isinstance(value, bool):
         return 0
     if isinstance(value, (int, float)):
-        return int(value)
-    text = str(value or "").strip()
+        return _bounded_ns(value)
+    text = value.strip() if isinstance(value, str) else ""
     if not text:
         return 0
-    if text.isdigit():
-        return int(text)
+    if text.isascii() and text.isdecimal():
+        digits = text.lstrip("0")
+        return _bounded_ns(int(digits)) if 0 < len(digits) <= 19 else 0
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
+    # fromisoformat 会把偏移中越界的分、秒进位，必须先核对原值。
+    zone = re.search(r"[+-].*", text[10:])
+    if zone and not _OFFSET.fullmatch(zone[0]):
+        return 0
+    # 旧版 Python 的 fromisoformat 只接受三位或六位小数。保留原始纳秒，不经浮点秒。
+    fraction = _FRACTION.search(text)
+    nanos = 0
+    if fraction:
+        nanos = int(fraction[1][:9].ljust(9, "0"))
+        text = text[:fraction.start()] + text[fraction.end():]
     try:
         when = datetime.fromisoformat(text)
-    except ValueError:
+    except (ValueError, OverflowError):
         return 0
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
-    return int(when.timestamp() * 1_000_000_000)
+    delta = when - _EPOCH
+    return _bounded_ns((delta.days * 86400 + delta.seconds) * 1_000_000_000 + delta.microseconds * 1000 + nanos)
 
 
 class _AppendCache:
@@ -443,7 +493,7 @@ def _consume(handle, start, apply):
     return offset
 
 
-def _utterance_has(needle, utterance):
+def _utterance_has(needle, utterance, *, whole_line=False):
     """True when a later user message still contains this pulled-back line.
 
     The whole message and a full line always count. A short phrase inside a
@@ -460,7 +510,7 @@ def _utterance_has(needle, utterance):
     lines = [squash(line) for line in utterance.splitlines() if squash(line)]
     if wanted in lines:
         return True
-    return len(wanted) >= 8 and wanted in whole
+    return not whole_line and len(wanted) >= 8 and wanted in whole
 
 
 def claude_paste_matches(needle, utterance):
@@ -732,27 +782,43 @@ def queue_lifted(path):
     return _queue_state(path)["lifted"]
 
 
-def codex_user_input(item):
-    if item.get("type") == "event_msg":
-        payload = obj(item.get("payload"))
-        message = payload.get("message")
-        if payload.get("type") == "user_message" and isinstance(message, str) and message.strip():
-            if "<subagent_notification>" not in message:
-                return message
-        return
-    if item.get("type") != "response_item":
-        return
+def codex_hidden(item):
+    return excluded_row(item) or excluded_message(obj(item.get("payload")))
+
+
+def _codex_user_parts(item):
     body = obj(item.get("payload"))
-    if body.get("type") != "message" or body.get("role") != "user":
-        return
-    content = body.get("content")
-    parts = content if isinstance(content, list) else []
-    texts = [part.get("text") for part in parts
-             if isinstance(part, dict) and part.get("type") in ("text", "input_text")
-             and isinstance(part.get("text"), str)]
-    text = "\n".join(texts).strip()
+    if item.get("type") == "event_msg" and body.get("type") == "user_message":
+        message = body.get("message")
+        if isinstance(message, str) and message.strip():
+            return message
+    elif (item.get("type") == "response_item" and body.get("type") == "message"
+          and body.get("role") == "user" and isinstance(body.get("content"), list)):
+        parts = [part for part in body["content"] if isinstance(part, dict)
+                 and part.get("type") in ("text", "input_text") and isinstance(part.get("text"), str)]
+        if parts:
+            return parts
+
+
+def codex_legacy_input(item):
+    """仅供核对旧回执的原文摘要，不参与可见正文匹配。"""
+    parts = _codex_user_parts(item)
+    text = parts if isinstance(parts, str) else "\n".join(p["text"] for p in parts or ()).strip()
     if text and "<subagent_notification>" not in text:
         return text
+
+
+def codex_user_input(item, *, strict=False):
+    """只返回可见用户正文。旧队列判断输入缺席时，仍需区分隐藏行和未知用户记录。"""
+    if codex_hidden(item):
+        return None
+    parts = _codex_user_parts(item)
+    if parts:
+        return visible(content(parts)).strip() or None
+    body = obj(item.get("payload"))
+    if strict and (body.get("type") == "user_message" or body.get("role") == "user"):
+        raise ValueError("无法判断用户输入")
+    return None
 
 
 def codex_taken(path):
@@ -1372,7 +1438,10 @@ def context_from_row(vendor, row):
         empty_placeholder = (not any(parts) and usage.get("output_tokens") == 0
                              and not message.get("stop_reason") and not message.get("content"))
         if not empty_placeholder and any(part is not None for part in parts):
-            return {"used": sum(part or 0 for part in parts), "window": None}
+            # Only request usage carries a limit here. The status line's context_window
+            # can be a display budget, unrelated to the actual model limit.
+            window = count(usage.get("context_window_size")) or count(usage.get("model_context_window"))
+            return {"used": sum(part or 0 for part in parts), "window": window or None}
     return None
 
 
@@ -1492,7 +1561,7 @@ def cursor_meter(member, session):
 def context(vendor, path, lines=4000, *, session=None, member=None):
     """How full the context is after the latest request: {"used": tokens, "window": size or None}.
 
-    Claude records what each request read (fresh, cached, and newly cached input) but not the window size.
+    Claude records what each request read (fresh, cached, and newly cached input) and may omit the limit.
     Codex records both. agy and gemini record input tokens in their session metadata.
     """
     if vendor == "opencode":

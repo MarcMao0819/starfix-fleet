@@ -260,12 +260,14 @@ export function mountRoom({board, lang = 'zh', storage, overlap = 0, paintDelive
     overlap(count) { overlaps = count; },
     async tick(ms = 2000) {
       for (const [id, entry] of [...timeouts.entries()]) {
+        if (!timeouts.has(id)) continue;
         if (entry.ms <= ms) {
           timeouts.delete(id);
           await entry.fn();
         }
       }
-      for (const {fn, ms: period} of [...timers.values()]) {
+      for (const [id, {fn, ms: period}] of [...timers.entries()]) {
+        if (!timers.has(id)) continue;
         if (period === ms) await fn();
       }
       await settle();

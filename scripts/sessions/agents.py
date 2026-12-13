@@ -4,11 +4,14 @@ Adding a vendor is this record plus a reader. Send scripts still use their own
 checks until the captain says to read these fields.
 """
 
+import json
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from fleet_roster import launch_words
+from fleet_roster import launch_family, launch_words
+from sessions.live_vendor import model_word
 from vendor_label import codex_options, family
 
 
@@ -237,6 +240,65 @@ def known_model_window(model):
         return 1_000_000
     if name.startswith("kimi-"):
         return 256_000
+    return None
+
+
+def claude_default_model():
+    """建成员和通用管家共用默认型号，只返回型号字段。"""
+    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    try:
+        data = json.loads((config_dir / "settings.json").read_bytes())
+    except (OSError, ValueError):
+        return ""
+    value = data.get("model") if isinstance(data, dict) else None
+    return value.strip().casefold() if isinstance(value, str) else ""
+
+
+def _claude_variant(value):
+    """把两种百万窗口后缀统一后再核对型号，别把后缀当成版本号。"""
+    if value.endswith("-1m"):
+        value = value.removesuffix("-1m") + "[1m]"
+    return model_word("claude", value)
+
+
+def claude_window(model, *, row=None, argv=None):
+    """通用管家需要核对启动型号，会话记录可能省略百万窗口标记。"""
+    recorded = model.strip().lower() if isinstance(model, str) else ""
+    variant = _claude_variant(recorded)
+    if variant.removesuffix("[1m]") == "haiku" or variant.startswith("claude-haiku-"):
+        return 200_000
+    if known_model_window(variant) == 1_000_000:
+        return 1_000_000
+    row = row or {}
+    models = []
+    for command in (argv, row.get("resume_argv"), row.get("cmd")):
+        if isinstance(command, (list, tuple)) and all(isinstance(word, str) for word in command):
+            command = shlex.join(command)
+        if launch_family(command) != "claude":
+            continue
+        explicit = codex_options(command).get("model")
+        if explicit:
+            models.append(explicit.lower())
+    if not models:
+        models.append(claude_default_model())
+
+    for value in models:
+        name = _claude_variant(value)
+        if not name:
+            continue
+        base = name.removesuffix("[1m]")
+        if recorded and not (recorded == base or recorded.startswith(base + "-")
+                             or recorded.startswith("claude-" + base + "-")
+                             or (base in ("default", "opusplan") and recorded.startswith("claude-"))):
+            continue
+        if base == "haiku" or base.startswith("claude-haiku-"):
+            return 200_000
+        if name.endswith("[1m]"):
+            return 1_000_000
+        if name.startswith(("claude-opus-", "claude-sonnet-")):
+            return 200_000
+        # 裸别名已匹配，不能再沿用更旧的启动命令推算窗口。
+        return None
     return None
 
 

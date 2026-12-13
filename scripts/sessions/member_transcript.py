@@ -39,6 +39,9 @@ spec.loader.exec_module(fleet_import)
 catalog = fleet_import.catalog
 
 PROBE_SECONDS = 5
+UNREADABLE = "成员的会话记录暂时不可读"
+READ_DIAGNOSTIC_SECONDS = 60
+READ_DIAGNOSTIC_LIMIT = 32
 
 
 def catalog_files(vendor, session, *, record_path=None, profile=None):
@@ -1333,6 +1336,7 @@ class MemberTranscript:
         self.tmux = BoardTmux()
         self.lock = Lock()
         self.cache = {}
+        self._read_error_until = {}
         self.logs = {}
         self.metadata = {}
         self.questions = MemberQuestions()
@@ -1412,7 +1416,40 @@ class MemberTranscript:
         loaded, problem = self.entries()
         if problem:
             return empty(problem, after)
-        return self.one(loaded, key, after, before, limit)
+        return self._read_member(loaded, key, after, before, limit)
+
+    def _read_member(self, entries, key, after, before, limit, *shared):
+        try:
+            return self.one(entries, key, after, before, limit, *shared)
+        except ValueError:
+            raise  # 游标错误在单查时返回 400，批量时只提示该成员。
+        except (OSError, sqlite3.Error, subprocess.SubprocessError, MemberError, fleet_import.ImportErrorDetail):
+            pass
+        except Exception as error:
+            self._report_read_error(error)
+        return empty(UNREADABLE, after)
+
+    def _report_read_error(self, error):
+        # 只取抛错位置，不格式化异常、源码或局部变量。
+        trace = error.__traceback__
+        while trace.tb_next is not None:
+            trace = trace.tb_next
+        code = trace.tb_frame.f_code
+        filename = os.path.basename(code.co_filename.replace("\\", "/"))
+        site = f"{type(error).__name__} {filename}:{trace.tb_lineno} {code.co_name}"
+        with self.lock:
+            now = time.monotonic()
+            if self._read_error_until.get(site, 0) > now:
+                return
+            self._read_error_until = {key: until for key, until in self._read_error_until.items() if until > now}
+            if len(self._read_error_until) >= READ_DIAGNOSTIC_LIMIT:
+                return
+            self._read_error_until[site] = now + READ_DIAGNOSTIC_SECONDS
+        try:
+            if sys.stderr is not None:
+                print(f"成员会话读取异常 {site}", file=sys.stderr, flush=True)
+        except (OSError, ValueError):
+            pass  # 日志不可写也不能中断同批其他成员。
 
     def batch_query(self, query):
         items = parse_batch(query)
@@ -1444,7 +1481,7 @@ class MemberTranscript:
             with fleet_recall.batch_pin(self.paths.get("root")):
                 for member, after, limit in items:
                     try:
-                        found[member] = self.one(
+                        found[member] = self._read_member(
                             loaded, member, after, None, limit, processes, tmux, statuses, vendors, local_tabs)
                     except ValueError as error:
                         found[member] = empty(str(error), after)
@@ -1502,7 +1539,7 @@ class MemberTranscript:
                     page.setdefault("reason", "会话尚无可显示的消息")
                 return page
             except desktop.READ_ERRORS:
-                return empty("成员的会话记录暂时不可读", after)
+                return empty(UNREADABLE, after)
         if vendor and (not isinstance(vendor, str) or vendor not in VENDORS):
             return empty("暂不支持这种会话记录格式", after, settings_payload())
         other_sessions, _ = _other_member_sessions(entries, key, self.paths["root"])
@@ -1554,8 +1591,8 @@ class MemberTranscript:
             else:
                 page = read_page(vendor, path, after=after, before=before, limit=limit, session=session, visible_at=visible_at)
                 filled, values = self.record_metadata(vendor, path, session)
-        except OSError:
-            page = empty("成员的会话记录暂时不可读", after, settings_payload(vendor, handoff=handoff, codex_home=diagnosis.get("home")))
+        except (OSError, sqlite3.Error):
+            page = empty(UNREADABLE, after, settings_payload(vendor, handoff=handoff, codex_home=diagnosis.get("home")))
             page["pending"] = self.pending_lines(key, row)
             return page
         if not page["messages"] and after is None and before is None:

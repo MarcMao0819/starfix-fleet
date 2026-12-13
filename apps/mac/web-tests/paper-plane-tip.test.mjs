@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 
 import { Fleet } from '../Sources/FleetApp/Resources/web/fleet.js';
 import paperPlane from '../Sources/FleetApp/Resources/web/paper-plane.js';
 import { makePage, LONG, NAMES, TEXT, rig, queued } from './paper-plane-harness.mjs';
+
+const require = createRequire(import.meta.url);
+const memberChat = require('../Sources/FleetApp/Resources/web/member-chat.js');
 
 const { create } = paperPlane;
 
@@ -64,7 +68,7 @@ test('鼠标离开飞机：牌留 400 毫秒给人挪上去，这会儿飞机不
   assert.equal(page.tip().hidden, false);
   page.tick(1);
   assert.equal(page.tip().hidden, true, '到点没挪上去就收');
-  assert.equal(r.planes.stats().running, 1, '收了牌飞机接着绕');
+  assert.equal(r.planes.stats().running, 0, '收了牌飞机仍停着');
 
   el.fire('pointerenter');
   el.fire('pointerleave');
@@ -74,7 +78,7 @@ test('鼠标离开飞机：牌留 400 毫秒给人挪上去，这会儿飞机不
   assert.equal(r.planes.stats().running, 0);
   page.tip().fire('pointerleave');
   assert.equal(page.tip().hidden, true, '从牌上挪走就收');
-  assert.equal(r.planes.stats().running, 1);
+  assert.equal(r.planes.stats().running, 0);
   assert.equal(r.planes.stats().timers, 0, '不留计时器');
 });
 
@@ -227,7 +231,7 @@ test('点一下能撤的飞机：切到收话人的聊天，不撤、飞机不�
   assert.equal(el.classList.contains('is-held'), false);
   await page.flush();
   await page.flush();
-  assert.equal(r.planes.stats().running, 1, '接着绕');
+  assert.equal(r.planes.stats().running, 0, '点一下之后仍停着');
   assert.equal(r.planes.stats().shown, 1);
   // 拖回输入框那条路照旧：按下、挪进去、松手 = 撤回
   el.fire('pointerdown', { clientX: 100, clientY: 100 });
@@ -271,7 +275,7 @@ test('两套飞机层（主窗口、桌面浮窗）各有各的牌，内容一�
   b.fire('pointerleave');
   desk.tick(400);
   assert.equal(desk.tip().hidden, true, '浮窗那层同样留 400 毫秒再收');
-  assert.equal(d.planes.stats().running, 1);
+  assert.equal(d.planes.stats().running, 0);
   assert.equal(main.planes.stats().running, 0, '主窗口那架还指着，不动');
   assert.equal(page.tip().hidden, false, '主窗口的牌不受影响');
   // 主窗口那架点「撤回」：只走主窗口这一层的撤回通路
@@ -396,6 +400,81 @@ test('施工中副舰长的纸飞机随实时 pending 结算落地，且窄侧�
   page.tick(0);
   assert.deepEqual(failed, ['dep-fail']);
   assert.equal(planes.has('dep-fail'), false);
+});
+
+test('排队停在同一个纸飞机图标上，撤回照旧能用', async () => {
+  const page = makePage();
+  const r = rig(page);
+  const el = await queued(r, page, 'still');
+  assert.equal(el.children[0].children[0].className, 'pp-glyph');
+  assert.equal(r.planes.stats().running, 0);
+  el.fire('pointerenter');
+  page.tip().children[2].children[1].fire('click');
+  await page.flush();
+  await page.flush();
+  page.tick(0);
+  assert.deepEqual(r.log.recalled, [['still', LONG]]);
+  assert.equal(r.planes.has('still'), false);
+});
+
+test('有档时牌按档显示，英文不含间隔点；落地后升档不弹牌', async () => {
+  globalThis.MemberChat = memberChat;
+  const page = makePage();
+  const r = rig(page, { label: (zh) => Fleet.tr(zh, 'en') });
+  const el = await queued(r, page, 'stage-1');
+  r.planes.noteStage('stage-1', { stage: 'queued', evidence: 'screen', queue: 'deferred' });
+  el.fire('pointerenter');
+  const head = page.tip().children[0].textContent;
+  const foot = page.tip().children[2].children[0].textContent;
+  assert.equal(head.includes('·'), false, head);
+  assert.match(head, /Queued$/);
+  assert.equal(foot, Fleet.tr(memberChat.stageNote('queued', 'screen', 'deferred'), 'en'));
+  assert.equal(foot.includes('·'), false);
+  el.fire('pointerleave');
+  page.tick(400);
+  r.planes.noteStage('stage-1', { stage: 'queued', evidence: 'desktop', queue: 'cli' });
+  assert.equal(page.tip().hidden, true, '没指着的时候升档不弹牌');
+  el.fire('pointerenter');
+  assert.equal(page.tip().children[2].children[0].textContent, Fleet.tr(memberChat.stageNote('queued', 'desktop', 'cli'), 'en'));
+  r.planes.status('stage-1', 'delivered');
+  assert.equal(page.tip().hidden, true, '落地时牌收掉');
+  await page.flush();
+  await page.flush();
+  page.tick(0);
+  assert.equal(r.planes.has('stage-1'), false, 'written 的 status 仍是 delivered，飞机照现在落地');
+  r.planes.noteStage('stage-1', { stage: 'delivered', evidence: 'transcript' });
+  assert.notEqual(page.tip()?.hidden, false);
+});
+
+test('不能撤回的纸飞机也显示四档、队列和读屏证据，仍给出原因', async t => {
+  const saved = globalThis.MemberChat;
+  globalThis.MemberChat = memberChat;
+  t.after(() => { globalThis.MemberChat = saved; });
+  for (const lang of ['zh', 'en']) {
+    const page = makePage();
+    const label = text => Fleet.tr(text, lang);
+    const r = rig(page, { label, recallable: () => ({ ok: false, reason: '这条撤不回' }) });
+    const el = await queued(r, page, 'remote', LONG, { sender: 'sec' }, 'no');
+    el.fire('pointerenter');
+    const card = page.tip();
+    for (const [stage, evidence, queue] of [
+      ['queued', 'transcript', 'deferred'], ['queued', 'desktop', 'cli'],
+      ['written', 'transcript'], ['unconfirmed', 'screen'], ['delivered', 'screen'],
+    ]) {
+      r.planes.noteStage('remote', { stage, evidence, queue });
+      const note = label(memberChat.stageNote(stage, evidence, queue, false));
+      assert.equal(card, page.tip());
+      assert.equal(card.children[2].textContent, note + ' ' + label('这条撤不回'));
+      assert.doesNotMatch(card.children[2].textContent, /也可以撤回|you can withdraw it/);
+      if (queue === 'deferred') assert.match(note, lang === 'zh' ? /这台电脑/ : /this computer/);
+      if (queue === 'cli') assert.match(note, lang === 'zh' ? /这一步做完/ : /current step/);
+      assert.equal(card.children[2].children.some(node => node.tagName === 'BUTTON'), false);
+      assert.equal(card.children[2].textContent.includes(lang === 'zh' ? '读屏' : 'screen check'), evidence === 'screen');
+      if (lang === 'en') assert.equal(card.textContent.includes('·'), false);
+      assert.equal(r.planes.stats().running, 0);
+    }
+    assert.deepEqual(r.log.recalls, []);
+  }
 });
 
 test('英文模式下撤回失败，胶囊不冒中文：对方输入框里有字，没敢动', async () => {

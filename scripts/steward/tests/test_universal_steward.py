@@ -147,9 +147,19 @@ class UniversalStewardTests(UniversalStewardCase):
         self.assertEqual(len(self.log_lines(r'\[claude\] YIELD( |$)')), 1)
         self.assertEqual(sorted(self.status()['yielded']), ['claude'])
 
-        # Expired heartbeat: Claude is managed again.
+        # Expiry resumes monitoring. The full hold starts at RESUME, even after a long gap.
         self.write_legacy(heartbeat=self.clock() - 1000, mode='live', targets={})
         self.clock.advance(10)
+        steward.tick()
+        self.assertEqual(self.sent, [])
+        self.assertEqual(steward.load_state('claude')['phase'], 'IDLE')
+        self.assertEqual(self.status()['yielded'], {})
+        self.clock.advance(599)
+        steward.tick()
+        # Other vendors reach their normal reminder while Claude is still on hold.
+        self.assertEqual(sorted(s[0] for s in self.sent), ['agy', 'codex'])
+        self.sent.clear()
+        self.clock.advance(1)
         steward.tick()
         self.assertEqual(sorted(s[0] for s in self.sent), ['claude'])
         self.assertEqual(steward.load_state('claude')['phase'], 'NOTIFIED')
@@ -280,9 +290,14 @@ class UniversalStewardTests(UniversalStewardCase):
         self.assertEqual(self.sent, [])
         self.assertEqual(len(self.log_lines(r'\[claude\] YIELD( |$)')), 1)
 
-        # Once it expires the member is notified afresh after the retrigger guard, never cleared from the old READY.
+        # A stale timestamp without an owner pid cannot release a cancelled cycle.
         self.write_legacy(heartbeat=self.clock() - 1000, mode='live', targets={})
         self.clock.advance(10)
+        steward.tick()
+        self.assertEqual(self.sent, [])
+        self.assertIn('claude', self.status()['yielded'])
+        # After explicit release and a full hold, notify afresh, never clear from the old READY.
+        self.write_legacy(heartbeat=self.clock(), mode='paused', targets={})
         steward.tick()
         self.assertEqual(self.sent, [])
         self.clock.advance(600)

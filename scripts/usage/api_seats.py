@@ -56,6 +56,10 @@ def monthly_stop(home, root, *, record=False):
         return previous
 
 
+def fits_next_request(profile, used, held, limit):
+    return used + held + ceiling(MODELS[profile].split("/")[0]) <= limit
+
+
 def check(profile, home=None, fleet=None):
     home = home or Path.home()
     config, root = locations(home, fleet)
@@ -71,8 +75,10 @@ def check(profile, home=None, fleet=None):
             raise Closed("Ultra monthly allowance exhausted")
         return
     used, held, limit, _ = snapshot(profile, config, root)
-    if used + held + ceiling(MODELS[profile].split("/")[0]) > limit:
+    if not fits_next_request(profile, used, held, limit):
         raise Closed("local allowance cap")
+    from api_runtime import ready_port
+    return ready_port(profile, config, root)
 
 
 def lines(home, fleet):

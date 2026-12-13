@@ -6,11 +6,13 @@ and JXA scripts are syntax-checked only via `osacompile -l JavaScript -o /dev/nu
 
 import io
 import json
+import os
 import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from sessions import gemini_ax, gemini_send, isolation_guard
 
@@ -35,6 +37,13 @@ class GeminiSendTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
+        # deliver_text stages under the AX state dir and the outbox under the Gemini cache; keep both private.
+        private = patch.dict(os.environ, {
+            "STARFIX_GEMINI_AX_STATE_DIR": str(self.root / "ax-state"),
+            "STARFIX_GEMINI_CACHE": str(self.root / "gemini-cache"),
+        })
+        private.start()
+        self.addCleanup(private.stop)
 
     def tearDown(self):
         self.temp.cleanup()

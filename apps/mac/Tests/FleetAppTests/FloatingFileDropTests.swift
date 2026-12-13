@@ -51,8 +51,8 @@ private final class FileDrag: NSObject, NSDraggingInfo {
 @MainActor
 @Suite(.serialized)
 struct FloatingFileDropTests {
-    private func waitFor(_ condition: () async throws -> Bool) async throws -> Bool {
-        try await FileDropTestSupport.waitFor(condition)
+    private func waitFor(_ condition: @MainActor () async throws -> Bool) async throws -> Bool {
+        try await AppTestWait.until(condition)
     }
 
     /// Reads the compositor's front-to-back order until consecutive reads agree, so the
@@ -89,9 +89,17 @@ struct FloatingFileDropTests {
         let window = try #require(view.window)
         let root = try #require(window.contentView)
         let panel = try #require(window as? ModulePanel)
-        // Refresh the mouse mask for the current layout before comparing it with the live pointer.
-        drawer.seamsChanged?()
-        let pointerOnPiece = panel.containsComponent(window.convertPoint(fromScreen: NSEvent.mouseLocation))
+        // 刷新命中区时也可能移动面板。只比较同一帧、同一指针位置的结果。
+        var pointerOnPiece = false
+        try #require(try await waitFor {
+            guard window.isVisible, window.alphaValue > 0, !panel.edgeTransition, !panel.dragging else { return false }
+            let point = NSEvent.mouseLocation
+            let frame = window.frame
+            drawer.seamsChanged?()
+            guard window.frame == frame, NSEvent.mouseLocation == point else { return false }
+            pointerOnPiece = panel.containsComponent(window.convertPoint(fromScreen: point))
+            return true
+        })
         #expect(window.ignoresMouseEvents == !pointerOnPiece)
         if let plane = drawer.planeOverlay, plane.isVisible {
             let point = try await inputCenter(inputID, in: view)
@@ -276,7 +284,11 @@ struct FloatingFileDropTests {
         #expect(orb.collapsed && panel.alphaValue == 0 && panel.ignoresMouseEvents)
         print("Outside click: collapsed=\(orb.collapsed), hidden=\(panel.alphaValue == 0)")
         orb.expand(focus: false, animated: false)
-        let visible = try #require(panel.screen).visibleFrame
+        // 两屏接缝不能吸附。选最右一块屏的外沿，保持右侧收起和唤醒的断言。
+        let displays = client.modules.displayProvider()
+        let host = try #require(displays.max { $0.frame.maxX < $1.frame.maxX })
+        try #require(!SeamDetector.isSharedEdge(host.frame, edge: .right, among: displays.map(\.frame)))
+        let visible = host.visible
         panel.setFrameOrigin(CGPoint(x: visible.maxX - panel.frame.width, y: visible.midY))
         client.modules.screenEdge.landed()
         try #require(client.modules.screenEdge.edge == .right)

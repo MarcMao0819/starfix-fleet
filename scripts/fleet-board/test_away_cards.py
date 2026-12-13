@@ -292,6 +292,7 @@ class FirstAnswerWins(AwayCardsCase):
         answer, = self.answers(qid)
         self.assertEqual((answer['text'], answer['source'], answer['message']), ('乙', 'feishu-card', '【负责人答】选哪个方案 → 乙'))
         self.assertEqual(self.delivered, [('line-a', '【负责人答】选哪个方案 → 乙')])
+        self.assertEqual(self.sources, ['away-card'])
         receipts = {r['target']: r['status'] for r in self.owner_rows() if r['kind'] == 'receipt'}
         self.assertEqual(receipts, {'line-a': 'delivered', '@secretary-file': 'filed'})
         copy, = (self.home / 'captain-secretary' / 'inbox-cc').glob('FLEET-ANSWERS-*.md')

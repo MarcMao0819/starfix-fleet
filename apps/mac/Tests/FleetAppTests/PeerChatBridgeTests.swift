@@ -18,7 +18,8 @@ struct PeerChatBridgeTests {
         home = os.environ["FLEET_HOME"]
         text = sys.stdin.read()
         with open(os.path.join(home, "seen.json"), "w") as out:
-            json.dump({"argv": sys.argv[1:], "stdin": text, "home": home, "pid": os.getpid()}, out, ensure_ascii=False)
+            json.dump({"argv": sys.argv[1:], "stdin": text, "home": home, "pid": os.getpid(),
+                       "room": "FLEET_ROOM" in os.environ}, out, ensure_ascii=False)
         if os.path.exists(os.path.join(home, "hang")):
             time.sleep(30)
         code, status = open(os.path.join(home, "answer.txt")).read().split("|")
@@ -33,6 +34,23 @@ struct PeerChatBridgeTests {
 
     private func seen(_ root: URL) throws -> [String: Any] {
         try #require(JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("seen.json"))) as? [String: Any])
+    }
+
+    @Test func peerDeliveryDoesNotInheritRoomFlag() async throws {
+        let (root, env) = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try "ok|0".write(to: root.appendingPathComponent("answer.txt"), atomically: true, encoding: .utf8)
+        let old = ProcessInfo.processInfo.environment["FLEET_ROOM"]
+        defer {
+            if let old { setenv("FLEET_ROOM", old, 1) } else { unsetenv("FLEET_ROOM") }
+        }
+        try #require(setenv("FLEET_ROOM", "1", 1) == 0)
+        let result = await PeerCommand.exchange(script: env.scriptsDir.appendingPathComponent("fleet-peer.py"),
+                                                arguments: [], input: nil, fleetHome: root)
+        #expect(result.status == 0)
+        let recorded = try seen(root)
+        #expect(recorded["home"] as? String == root.path)
+        #expect(recorded["room"] as? Bool == false)
     }
 
     @Test func sayRunsTheOwnerCommandWithTextOnStdinAndKeepsCodeAndExit() async throws {

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 import host_send
 import matters
+from fleet_roster import answer_recipient
 from sessions.transcript import read_page
 import wezterm_backend as wez
 
@@ -157,21 +158,29 @@ class LocalFleet:
                 raise ValueError("答复内容无效")
             members = self.members()
             asker = question.get("member") or "@asker"
+            # members() fills missing roles with crew for display. Keep legacy askers on their original route.
+            recipient = answer_recipient(host_send._roster(self.home), asker)
             secretary = matters.secretary(members) or "@secretary"
-            targets = {k:"unconfirmed" for k in (asker, secretary)}
             entry = dict(kind="answer", id=ident, text=text, message=message, token=uuid.uuid4().hex, at=stamp())
+            previous = {}
             if msg.get("retry"):
                 if text != old.get("text"):
                     raise ValueError("重试时不能更换答复")
+                previous = old["targets"]
+                if all(status in ("delivered", "queued", "filed") for status in previous.values()):
+                    raise ValueError("此答复已送达")
+                entry["answeredAt"] = old["at"]
+            if recipient != asker:
+                targets = {recipient: previous.get(recipient, "unconfirmed")} if recipient else {}
+            elif msg.get("retry"):
                 targets = {}
-                for k,status in old["targets"].items():
+                for k,status in previous.items():
                     target = {"@asker":asker, "@secretary":secretary}.get(k, k)
                     if targets.get(target) not in ("delivered", "queued"):
                         targets[target] = status
-                entry["answeredAt"] = old["at"]
+            else:
+                targets = {k:"unconfirmed" for k in (asker, secretary)}
             pending = [k for k,status in targets.items() if status not in ("delivered", "queued")]
-            if not pending:
-                raise ValueError("此答复已送达")
             append(journal, dict(entry, targets=targets))
             for target in pending:
                 status = "failed"

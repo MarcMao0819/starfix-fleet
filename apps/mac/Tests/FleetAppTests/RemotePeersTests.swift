@@ -2,8 +2,38 @@ import AppKit
 import Foundation
 import Testing
 import WebKit
+import Darwin
 import FleetCore
 @testable import FleetApp
+
+/// 假脚本报到后阻塞在本用例的文件锁上，等测试检查了中间状态才放行。
+@MainActor
+struct PeerScriptGate {
+    private let file: FileHandle
+    private let waiting: URL
+
+    static let wait = """
+    import fcntl, os, pathlib
+    root = pathlib.Path(os.environ["FLEET_HOME"])
+    with (root / "gate").open() as gate:
+        (root / "waiting").touch()
+        fcntl.flock(gate, fcntl.LOCK_SH)
+    """
+
+    init(_ root: URL) throws {
+        waiting = root.appendingPathComponent("waiting")
+        let path = root.appendingPathComponent("gate")
+        try Data().write(to: path)
+        file = try FileHandle(forWritingTo: path)
+        try #require(flock(file.fileDescriptor, LOCK_EX | LOCK_NB) == 0)
+    }
+
+    func release(after check: () throws -> Void) async throws {
+        defer { try? file.close() }
+        try #require(try await AppTestWait.until { FileManager.default.fileExists(atPath: waiting.path) })
+        try check()
+    }
+}
 
 @Suite @MainActor
 struct RemotePeersTests {
@@ -97,9 +127,12 @@ struct RemotePeersTests {
         // Saved before peer_secretary existed; the second host also predates aliases.
         let old = #"[{"id":"h1","address":"peer@desk","key":"/k/id_one","port":9140,"alias":"旁边那台"},{"id":"h2","address":"desk2","key":"/k/id_two","port":9141}]"#
         defaults.set(Data(old.utf8), forKey: preference)
+        let reader = try PeerScriptGate(root)
+        try PeerScriptGate.wait.write(to: root.appendingPathComponent("remote-board.py"), atomically: true, encoding: .utf8)
         let timer = FakeTimer()
         let boards = RemoteBoards(env: env, bridge: WebBridge(env: env), defaults: defaults,
                                   releaseManifest: root.appendingPathComponent("latest.json"), reconnector: timer.reconnector())
+        defer { boards.stopAll() }
         func mirror() throws -> [[String: Any]] {
             let data = try Data(contentsOf: PeersMirror.url(fleetHome: root))
             return try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
@@ -130,8 +163,8 @@ struct RemotePeersTests {
 
         // The first list after registering connects the registered host by itself; when that reader
         // ends, the injected timer receives the first 15-second retry instead of the test waiting.
-        let limit = Date().addingTimeInterval(10)
-        while timer.delays.isEmpty && Date() < limit { try await Task.sleep(for: .milliseconds(20)) }
+        try await reader.release { #expect(timer.delays.isEmpty) }
+        try #require(try await AppTestWait.until { !timer.delays.isEmpty })
         #expect(timer.delays == [15])
 
         boards.handle("remotePeerUnregister", ["host": "h1"])
@@ -140,7 +173,6 @@ struct RemotePeersTests {
         boards.handle("remoteRemove", ["host": "h2"])
         rows = try mirror()
         #expect(rows.map { $0["id"] as? String } == ["h1"])
-        boards.stopAll()
     }
 
     @Test func pushUsesTheReleaseFromTheSelectedFleetHome() async throws {
@@ -153,9 +185,13 @@ struct RemotePeersTests {
         let hosts = #"[{"id":"desk","address":"desk","port":9140,"key":"demo","peer_secretary":{"key":"sec","name":"Secretary"}}]"#
         defaults.set(Data(hosts.utf8), forKey: "remoteBoards:" + env.fleetHome.standardizedFileURL.path)
         let script = root.appendingPathComponent("fleet-peer.py")
+        let push = try PeerScriptGate(root)
         try """
-        import os, pathlib, sys
-        (pathlib.Path(os.environ["FLEET_HOME"]) / "command").write_text(" ".join(sys.argv[1:]))
+        import sys
+        \(PeerScriptGate.wait)
+        pending = root / "command.tmp"
+        pending.write_text(" ".join(sys.argv[1:]))
+        pending.replace(root / "command")
         print("prompted")
         """.write(to: script, atomically: true, encoding: .utf8)
         let release = root.appendingPathComponent("release")
@@ -166,10 +202,8 @@ struct RemotePeersTests {
         let boards = RemoteBoards(env: env, bridge: bridge, defaults: defaults, pushUpdates: true)
         boards.handle("remotePeerPush", ["host": "desk"])
         let command = root.appendingPathComponent("command")
-        let limit = Date().addingTimeInterval(3)
-        while !FileManager.default.fileExists(atPath: command.path) && Date() < limit {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await push.release { #expect(!FileManager.default.fileExists(atPath: command.path)) }
+        try #require(try await AppTestWait.until { FileManager.default.fileExists(atPath: command.path) })
         #expect(try String(contentsOf: command, encoding: .utf8) == "push-update desk")
     }
 
@@ -238,9 +272,13 @@ struct RemotePeersTests {
         let file = root.appendingPathComponent("latest.json")
         #expect(ReleaseBuild.read(file) == nil)
         try #"{"build":1076,"zip":"x.zip"}"#.write(to: file, atomically: true, encoding: .utf8)
-        #expect(ReleaseBuild.read(file) == "1076")
+        #expect(ReleaseBuild.read(file)?.build == "1076")
         try #"{"build":"1080"}"#.write(to: file, atomically: true, encoding: .utf8)
-        #expect(ReleaseBuild.read(file) == "1080")
+        #expect(ReleaseBuild.read(file)?.build == "1080")
+        #expect(ReleaseBuild.read(file)?.version == nil)
+        try #"{"build":1081,"version":"3.4.5"}"#.write(to: file, atomically: true, encoding: .utf8)
+        #expect(ReleaseBuild.read(file)?.build == "1081")
+        #expect(ReleaseBuild.read(file)?.version == "3.4.5")
         try #"{"build":"next"}"#.write(to: file, atomically: true, encoding: .utf8)
         #expect(ReleaseBuild.read(file) == nil)
     }
@@ -265,9 +303,7 @@ struct RemotePeersTests {
             var loaded = false
             bridge.onPageLoaded = { loaded = true }
             bridge.loadPage(named: "client.html")
-            var limit = Date().addingTimeInterval(10)
-            while !loaded && Date() < limit { try await Task.sleep(for: .milliseconds(20)) }
-            try #require(loaded)
+            try #require(try await AppTestWait.until { loaded })
             _ = try await web.evaluateJavaScript("""
               Fleet.setLang('\(language)', true);
               window.peerPush = [];
@@ -279,10 +315,9 @@ struct RemotePeersTests {
               """)
             let boards = RemoteBoards(env: env, bridge: bridge, defaults: defaults)
             boards.snapshot("desk", [["key": "sec", "name": "Secretary", "live": "idle", "role": "secretary"]])
-            limit = Date().addingTimeInterval(5)
-            while try await web.evaluateJavaScript("peerPush.length") as? Int == 0 && Date() < limit {
-                try await Task.sleep(for: .milliseconds(20))
-            }
+            try #require(try await AppTestWait.until {
+                (try await web.evaluateJavaScript("peerPush.length") as? Int ?? 0) > 0
+            })
             let card = try #require(try await web.evaluateJavaScript("""
               (() => {
                 const card = document.querySelector('#remoteControls .peer-card');

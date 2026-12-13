@@ -3,7 +3,7 @@ import AppKit
 /// 只读的更新日志。调用方决定要不要把窗口摆到前面；这里不 orderFront、不 makeKey。
 @MainActor
 enum ReleaseNotesWindow {
-    static func make(language: String, changelog: Changelog) -> NSWindow {
+    static func make(language: String, changelog: Changelog, info: [String: Any] = LocalVersion.info) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -12,7 +12,7 @@ enum ReleaseNotesWindow {
         )
         window.title = L("更新日志", "Release Notes", language)
         window.isReleasedWhenClosed = false
-        window.contentView = scroll(document(changelog, language: language))
+        window.contentView = scroll(document(changelog, language: language, info: info))
         return window
     }
 
@@ -37,8 +37,12 @@ enum ReleaseNotesWindow {
         return scroll
     }
 
-    private static func document(_ changelog: Changelog, language: String) -> NSAttributedString {
+    private static func document(_ changelog: Changelog, language: String, info: [String: Any]) -> NSAttributedString {
         let result = NSMutableAttributedString()
+        let current = LocalVersion.label(info: info, language: language)
+        if let current {
+            result.append(NSAttributedString(string: "Starfix " + current + "\n\n", attributes: headerAttributes()))
+        }
         let entries = changelog.entries.sorted { $0.build > $1.build }
         if entries.isEmpty {
             result.append(NSAttributedString(string: L("还没有更新日志。", "No release notes yet.", language), attributes: bodyAttributes()))
@@ -46,8 +50,9 @@ enum ReleaseNotesWindow {
         }
         for (index, entry) in entries.enumerated() {
             if index > 0 { result.append(NSAttributedString(string: "\n\n", attributes: bodyAttributes())) }
-            let header = "\(entry.build)"
-            result.append(NSAttributedString(string: header + "\n", attributes: headerAttributes()))
+            if index > 0 || current == nil || (info["CFBundleVersion"] as? String) != String(entry.build) {
+                result.append(NSAttributedString(string: "\(entry.build)\n", attributes: headerAttributes()))
+            }
             let lines = entry.lines(language: language).map { "• " + $0 }.joined(separator: "\n")
             result.append(NSAttributedString(string: lines, attributes: bodyAttributes()))
         }

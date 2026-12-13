@@ -1,4 +1,4 @@
-"""Unit tests for GEMINI-AXWAKE background Accessibility delivery and cheap polling.
+"""Unit tests for Gemini background Accessibility delivery and cheap polling.
 
 All tests use a fake osascript runner and NEVER touch the real Gemini window.
 Covers the focus and wake scenarios, backoff, 5s timeout, single-flight lock,
@@ -8,9 +8,11 @@ Covers the focus and wake scenarios, backoff, 5s timeout, single-flight lock,
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -20,6 +22,8 @@ if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 
 from sessions import gemini_ax, gemini_desktop, isolation_guard, starfix_mcp_ctl as ctl  # noqa: E402
+
+OSASCRIPT = "/usr/bin/osascript"
 
 
 class FakeOsascript:
@@ -44,7 +48,7 @@ def _ok(payload):
     return (0, json.dumps(payload, ensure_ascii=False), "")
 
 
-class GeminiAxWakeTests(unittest.TestCase):
+class GeminiAxTestBase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name)
@@ -90,6 +94,8 @@ class GeminiAxWakeTests(unittest.TestCase):
             row["gemini_chat_title"] = chat_title
         self.table_path.write_text(json.dumps({"gem": row}, ensure_ascii=False), encoding="utf-8")
 
+
+class GeminiAxWakeTests(GeminiAxTestBase):
     # 1. 空闲且框空 → 已送到
     def test_01_idle_empty_box_delivers_immediately(self):
         self._write_member(chat_title="Starfix 总控")
@@ -216,7 +222,7 @@ class GeminiAxWakeTests(unittest.TestCase):
         self.assertEqual(runner.calls, [])
         self.assertEqual(ctl.queue_counts(session_id=self.sid)["inbox"], 1)
 
-    # 8. 没权限 → 失败且原因对
+    # 8. Starfix 自己没权限 → 失败且原因对
     def test_08_missing_accessibility_permission_fails_with_exact_message(self):
         self._write_member(chat_title="Starfix 总控")
         runner = FakeOsascript([
@@ -225,7 +231,8 @@ class GeminiAxWakeTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as ctx:
             gemini_desktop.send(
                 self.fleet_home, self.sid, "测试权限", "req-perm-1",
-                now=1000.0, runner=runner, state_dir=self.state_dir, env={},
+                now=1000.0, runner=runner, state_dir=self.state_dir,
+                env={"FLEET_DISPATCH_SOURCE": "client", "FLEET_DELIVERY_ID": "req-perm-1"},
             )
         self.assertEqual(str(ctx.exception), gemini_ax.PERMISSION_ERROR)
 
@@ -411,6 +418,607 @@ class GeminiAxWakeTests(unittest.TestCase):
         self.assertEqual(cleared.returncode, 0, cleared.stdout + cleared.stderr)
         table2 = json.loads(self.table_path.read_text(encoding="utf-8"))
         self.assertNotIn("gemini_chat_title", table2["gem"])
+
+
+
+def _js_title_check(script, window_title, bound_title):
+    """Run the title check the delivered SAY_JXA itself contains, in plain JavaScript (no app is touched)."""
+    defined = re.search(r"const expectedTitle = (.+);\n", script).group(1)
+    condition = re.search(r"if \(expectedTitle && (.+?)\) \{", script).group(1)
+    helpers = script[:script.index("function run(")]
+    probe = helpers + (
+        "\nfunction run(argv) { const title = argv[0]; const expectedTitle = %s;"
+        " return String(!(expectedTitle && %s)); }" % (defined, condition)
+    )
+    assert "Application(" not in probe
+    proc = subprocess.run([OSASCRIPT, "-l", "JavaScript", "-e", probe, "--", window_title, bound_title],
+                          capture_output=True, text=True, timeout=20, check=False)
+    assert proc.returncode == 0, proc.stderr
+    return proc.stdout.strip() == "true"
+
+
+class FakeGeminiWindow:
+    """Plays a Gemini window with the given window name; the title check is the script's own."""
+
+    def __init__(self, window_title):
+        self.window_title = window_title
+        self.calls = []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append((list(cmd), kwargs))
+        if _js_title_check(cmd[4], self.window_title, cmd[-1]):
+            payload = {"ok": True, "code": "delivered", "reason": "已送到会话", "title": self.window_title}
+        else:
+            payload = {"ok": False, "code": "title_mismatch", "title": self.window_title,
+                       "reason": "Gemini 现在显示的不是这个对话"}
+        return subprocess.CompletedProcess(cmd, 0, json.dumps(payload, ensure_ascii=False), "")
+
+
+PERMISSION_STDERR = "execution error: osascript is not allowed assistive access. (-1719)"
+INVALID_INDEX_STDERR = "execution error: Error: Error: Invalid index. (-1719)"
+
+
+@unittest.skipUnless(Path(OSASCRIPT).exists(), "needs macOS osascript for plain JavaScript")
+class GeminiChatTitleTests(GeminiAxTestBase):
+    def test_title_normalization_matches_between_python_and_jxa(self):
+        samples = ["Gemini - 周报整理", "  周报整理  ", "Gemini – 周报整理", "Gemini — 周报整理",
+                   "Gemini - ", "Gemini-tips", "Gemini", "　Gemini - 周报整理　"]
+        script = gemini_ax._JS_CHAT_TITLE + "\nfunction run(argv) { return JSON.stringify(argv.map(normalizeChatTitle)); }"
+        proc = subprocess.run([OSASCRIPT, "-l", "JavaScript", "-e", script, "--", *samples],
+                              capture_output=True, text=True, timeout=20, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), [gemini_ax.normalize_chat_title(v) for v in samples])
+        self.assertEqual(gemini_ax.normalize_chat_title("Gemini — 周报整理"), "周报整理")
+        self.assertEqual(gemini_ax.normalize_chat_title("Gemini-tips"), "Gemini-tips")
+        self.assertIn(gemini_ax._JS_CHAT_TITLE, gemini_ax.SAY_JXA)
+
+    def test_sidebar_title_binding_delivers_to_prefixed_window_name(self):
+        self._write_member(chat_title="周报整理")
+        runner = FakeGeminiWindow("Gemini - 周报整理")
+        status = gemini_desktop.send(self.fleet_home, self.sid, "整理本周周报", "req-title-sidebar",
+                                     now=1000.0, runner=runner, state_dir=self.state_dir, env={})
+        self.assertEqual(status, "delivered")
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_full_window_name_binding_also_delivers(self):
+        self._write_member(chat_title="Gemini - 周报整理")
+        runner = FakeGeminiWindow("Gemini - 周报整理")
+        status = gemini_desktop.send(self.fleet_home, self.sid, "整理本周周报", "req-title-full",
+                                     now=1000.0, runner=runner, state_dir=self.state_dir, env={})
+        self.assertEqual(status, "delivered")
+        other = FakeGeminiWindow("Gemini - 另一个对话")
+        with self.assertRaisesRegex(RuntimeError, "不是这个对话"):
+            gemini_desktop.send(self.fleet_home, self.sid, "别送错", "req-title-other",
+                                now=1001.0, runner=other, state_dir=self.state_dir, env={})
+
+    def test_binding_empty_after_normalization_counts_as_unbound(self):
+        self._write_member(chat_title="Gemini - ")
+        runner = FakeOsascript([])
+        status = gemini_desktop.send(self.fleet_home, self.sid, "只走队列", "req-title-empty",
+                                     now=1000.0, runner=runner, state_dir=self.state_dir, env={})
+        self.assertEqual(status, "queued")
+        self.assertEqual(runner.calls, [])
+
+
+class GeminiAxRealTests(GeminiAxTestBase):
+    def _row(self):
+        return json.loads(self.table_path.read_text(encoding="utf-8"))["gem"]
+
+    def _queue(self):
+        return json.loads((self.fleet_home / ".gemini-ax-queue" / f"{self.sid}.json").read_text(encoding="utf-8"))
+
+    def _enqueue(self, count, *, now=1000.0):
+        for n in range(count):
+            gemini_ax.enqueue_ax(self.fleet_home, self.sid, f"第{n}条", f"req-q-{n}", expected_title="周报整理", now=now)
+
+    # 2. 权限错进缓存
+    def test_permission_denied_is_cached_for_activity(self):
+        self._write_member(chat_title="周报整理")
+        ctl.record_heartbeat(session_id=self.sid, worker_id="w1", waiting=True, now=3000.0)
+        runner = FakeOsascript([(1, "", PERMISSION_STDERR), (1, "", PERMISSION_STDERR)])
+        first = gemini_desktop.activity(self.sid, row=self._row(), now=3000.0, runner=runner,
+                                        state_dir=self.state_dir, env={})
+        self.assertEqual(first["status"], "idle")
+        self.assertEqual(first["basis"], "ax")
+        self.assertEqual(first["ax_error"], "permission_denied")
+        self.assertEqual(first["hint"], "Starfix 没有辅助功能权限，Gemini 后台发话用不了")
+        for n in range(19):
+            gemini_desktop.activity(self.sid, row=self._row(), now=3001.0 + n * 3, runner=runner,
+                                    state_dir=self.state_dir, env={})
+        self.assertEqual(len(runner.calls), 1)
+        gemini_desktop.activity(self.sid, row=self._row(), now=3061.0, runner=runner,
+                                state_dir=self.state_dir, env={})
+        self.assertEqual(len(runner.calls), 2)
+
+    def test_permission_denied_fails_every_queued_item_in_one_drain(self):
+        self._write_member(chat_title="周报整理")
+        self._enqueue(3)
+        runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        outcome = gemini_ax.drain_queue(self.fleet_home, self.sid, now=1120.0, runner=runner,
+                                        state_dir=self.state_dir, env={})
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(outcome["remaining"], 0)
+        items = self._queue()["items"]
+        self.assertEqual([i["status"] for i in items], ["failed"] * 3)
+        self.assertEqual({i["error"] for i in items}, {gemini_ax.PERMISSION_ERROR})
+
+    def test_drain_reuses_recent_permission_cache_without_osascript(self):
+        self._write_member(chat_title="周报整理")
+        gemini_ax.probe_status(max_age=60.0, now=1100.0, runner=FakeOsascript([(1, "", PERMISSION_STDERR)]),
+                               state_dir=self.state_dir, env={})
+        self._enqueue(2)
+        runner = FakeOsascript([])
+        gemini_ax.drain_queue(self.fleet_home, self.sid, now=1120.0, runner=runner, state_dir=self.state_dir, env={})
+        self.assertEqual(runner.calls, [])
+        self.assertEqual([i["status"] for i in self._queue()["items"]], ["failed", "failed"])
+
+    # 3. drain 撞锁不当忙
+    def _stale_busy_cache(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.state_dir / "probe-cache.json").write_text(json.dumps({"status": "busy", "busy": True, "at": 1110.0}),
+                                                         encoding="utf-8")
+
+    def _assert_contended_then_delivers(self, hold, release):
+        self._write_member(chat_title="周报整理")
+        self._stale_busy_cache()
+        self._enqueue(1)
+        runner = FakeOsascript([
+            _ok({"status": "idle", "busy": False, "title": "Gemini - 周报整理"}),
+            _ok({"ok": True, "code": "delivered", "reason": "已送到会话"}),
+        ])
+        with patch.object(gemini_ax, "FRESH_LOCK_WAIT_SECONDS", 0.2, create=True):
+            hold()
+            try:
+                outcome = gemini_ax.drain_queue(self.fleet_home, self.sid, now=1120.0, runner=runner,
+                                                state_dir=self.state_dir, env={})
+            finally:
+                release()
+        self.assertFalse(outcome.get("busy"))
+        self.assertEqual(runner.calls, [])
+        state = self._queue()
+        self.assertEqual(state["poll_interval"], 120.0)
+        self.assertAlmostEqual(state["next_poll_at"], 1135.0)
+        self.assertEqual(state["items"][0]["status"], "queued")
+        nxt = gemini_ax.drain_queue(self.fleet_home, self.sid, now=1135.0, runner=runner,
+                                    state_dir=self.state_dir, env={})
+        self.assertEqual(nxt["sent"], 1)
+        self.assertEqual(self._queue()["items"][0]["status"], "delivered")
+
+    def test_drain_with_probe_flock_held_waits_then_retries_in_15_seconds(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        holder = (self.state_dir / "probe.lock").open("a+")
+        self.addCleanup(holder.close)
+        self._assert_contended_then_delivers(
+            lambda: fcntl.flock(holder.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB),
+            lambda: fcntl.flock(holder.fileno(), fcntl.LOCK_UN),
+        )
+
+    def test_drain_with_in_process_lock_held_waits_then_retries_in_15_seconds(self):
+        self._assert_contended_then_delivers(
+            lambda: gemini_ax._IN_PROC_PROBE_LOCK.acquire(),
+            lambda: gemini_ax._IN_PROC_PROBE_LOCK.release(),
+        )
+
+    def test_fresh_probe_takes_a_result_stamped_after_its_start(self):
+        self.assertEqual(gemini_ax.FRESH_LOCK_WAIT_SECONDS, gemini_ax.PROBE_TIMEOUT_SECONDS + 1.0)
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        (self.state_dir / "probe-cache.json").write_text(json.dumps({"status": "idle", "at": 1120.0}), encoding="utf-8")
+        runner = FakeOsascript([])
+        self.assertEqual(gemini_ax.probe_status(now=1120.0, runner=runner, state_dir=self.state_dir, env={},
+                                                fresh=True)["status"], "idle")
+        self.assertEqual(runner.calls, [])
+
+    # 4. 定时 drain 的那一拍
+    def test_drain_pass_runs_nothing_without_queued_items(self):
+        runner = FakeOsascript([])
+        self.assertEqual(gemini_desktop.drain_pending_queues(self.fleet_home, now=5000.0, runner=runner,
+                                                             state_dir=self.state_dir, env={}), {})
+        self._enqueue(1)
+        gemini_ax.recall_ax(self.fleet_home, self.sid, "req-q-0")
+        self.assertEqual(gemini_desktop.drain_pending_queues(self.fleet_home, now=5000.0, runner=runner,
+                                                             state_dir=self.state_dir, env={}), {})
+        self.assertEqual(runner.calls, [])
+
+    def test_drain_pass_delivers_when_idle_and_waits_for_next_poll(self):
+        self._write_member(chat_title="周报整理")
+        self._enqueue(1)
+        runner = FakeOsascript([
+            _ok({"status": "idle", "busy": False, "title": "Gemini - 周报整理"}),
+            _ok({"ok": True, "code": "delivered", "reason": "已送到会话"}),
+        ])
+        early = gemini_desktop.drain_pending_queues(self.fleet_home, now=1119.0, runner=runner,
+                                                    state_dir=self.state_dir, env={})
+        self.assertFalse(early[self.sid]["probed"])
+        self.assertEqual(runner.calls, [])
+        done = gemini_desktop.drain_pending_queues(self.fleet_home, now=1120.0, runner=runner,
+                                                   state_dir=self.state_dir, env={})
+        self.assertEqual(done[self.sid]["sent"], 1)
+        self.assertEqual(gemini_desktop.receipts(self.fleet_home, self.sid, env={})[-1]["status"], "delivered")
+
+    def test_drain_pass_logs_one_member_error_and_goes_on(self):
+        other = "gm-axwake002"
+        self._enqueue(1)
+        gemini_ax.enqueue_ax(self.fleet_home, other, "另一位", "req-other", expected_title="周报整理", now=1000.0)
+        seen, lines = [], []
+
+        def fake_drain(root, sid, **kwargs):
+            seen.append(sid)
+            if sid == self.sid:
+                raise RuntimeError("坏了一位")
+            return {"sent": 1}
+
+        with patch.object(gemini_desktop, "drain_ax_queue", side_effect=fake_drain):
+            outcomes = gemini_desktop.drain_pending_queues(self.fleet_home, now=1120.0, log=lines.append)
+        self.assertEqual(sorted(seen), sorted([self.sid, other]))
+        self.assertEqual(outcomes, {other: {"sent": 1}})
+        self.assertEqual(len(lines), 1)
+        self.assertIn("坏了一位", lines[0])
+
+    # 5. -1719 分开判，隐藏窗口排队
+    def test_invalid_index_1719_is_hidden_not_permission(self):
+        probe = gemini_ax.probe_status(now=1000.0, runner=FakeOsascript([(1, "", INVALID_INDEX_STDERR)]),
+                                       state_dir=self.state_dir, env={})
+        self.assertEqual(probe["status"], "hidden")
+        said = gemini_ax.deliver_text("你好", runner=FakeOsascript([(1, "", INVALID_INDEX_STDERR)]),
+                                      staging_dir=self.state_dir / "tmp", env={})
+        self.assertEqual(said["code"], "hidden")
+        self.assertEqual(said["reason"], "Gemini 窗口被隐藏或不在当前桌面")
+
+    def test_1719_with_assistive_access_text_is_permission(self):
+        probe = gemini_ax.probe_status(now=1000.0, runner=FakeOsascript([(1, "", PERMISSION_STDERR)]),
+                                       state_dir=self.state_dir, env={})
+        self.assertEqual(probe["status"], "permission_denied")
+        said = gemini_ax.deliver_text("你好", runner=FakeOsascript([(1, "", PERMISSION_STDERR)]),
+                                      staging_dir=self.state_dir / "tmp", env={})
+        self.assertEqual(said["code"], "permission_denied")
+
+    def test_hidden_window_queues_retries_at_base_interval_and_expires_with_hidden_reason(self):
+        self.assertIn("status: 'hidden'", gemini_ax.PROBE_JXA)
+        self.assertIn("code: 'hidden'", gemini_ax.SAY_JXA)
+        self.assertNotIn("没有打开主窗口", gemini_ax.SAY_JXA)
+        self._write_member(chat_title="周报整理")
+        hidden = {"status": "hidden", "busy": False, "title": "", "reason": "Gemini 窗口被隐藏或不在当前桌面"}
+        runner = FakeOsascript([
+            _ok({"ok": False, "code": "hidden", "reason": "Gemini 窗口被隐藏或不在当前桌面"}),
+            _ok(hidden), _ok(hidden),
+        ])
+        status = gemini_desktop.send(self.fleet_home, self.sid, "窗口藏起来了", "req-hidden-1",
+                                     now=1000.0, runner=runner, state_dir=self.state_dir, env={})
+        self.assertEqual(status, "queued")
+        recs = gemini_desktop.receipts(self.fleet_home, self.sid, env={})
+        self.assertEqual(recs[-1]["note"], "已排队：Gemini 窗口被隐藏或不在当前桌面")
+        for at in (1120.0, 1240.0):
+            outcome = gemini_desktop.drain_ax_queue(self.fleet_home, self.sid, now=at, runner=runner,
+                                                    state_dir=self.state_dir, env={})
+            self.assertTrue(outcome.get("hidden"))
+            self.assertEqual(self._queue()["poll_interval"], 120.0)
+            self.assertEqual(self._queue()["next_poll_at"], at + 120.0)
+        gemini_desktop.drain_ax_queue(self.fleet_home, self.sid, now=2801.0, runner=runner,
+                                      state_dir=self.state_dir, env={})
+        recs = gemini_desktop.receipts(self.fleet_home, self.sid, env={})
+        self.assertEqual(recs[-1]["status"], "failed")
+        self.assertEqual(recs[-1]["error"], "Gemini 窗口一直被隐藏或不在当前桌面")
+
+    def test_hidden_activity_falls_back_to_mcp_state_with_hint(self):
+        self._write_member(chat_title="周报整理")
+        ctl.record_heartbeat(session_id=self.sid, worker_id="w1", waiting=True, now=3000.0)
+        runner = FakeOsascript([_ok({"status": "hidden", "busy": False, "title": ""})])
+        state = gemini_desktop.activity(self.sid, row=self._row(), now=3000.0, runner=runner,
+                                        state_dir=self.state_dir, env={})
+        self.assertEqual(state["status"], "idle")
+        self.assertEqual(state["ax_error"], "hidden")
+        self.assertEqual(state["hint"], "Gemini 窗口被隐藏或不在当前桌面")
+
+    def test_unreadable_window_without_mcp_state_reports_no_status_with_hint(self):
+        self._write_member(chat_title="周报整理")
+        cases = (
+            ((1, "", PERMISSION_STDERR), "permission_denied", "Starfix 没有辅助功能权限，Gemini 后台发话用不了"),
+            (_ok({"status": "hidden", "busy": False, "title": ""}), "hidden", "Gemini 窗口被隐藏或不在当前桌面"),
+        )
+        for at, (response, error, hint) in zip((4000.0, 5000.0), cases):
+            state = gemini_desktop.activity(self.sid, row=self._row(), now=at, runner=FakeOsascript([response]),
+                                            state_dir=self.state_dir, env={})
+            self.assertEqual(state, {"status": None, "basis": "ax", "ax_error": error, "hint": hint})
+
+    def test_hidden_resets_the_backoff_to_the_base_interval(self):
+        self._write_member(chat_title="周报整理")
+        self._enqueue(1)
+        busy = _ok({"status": "busy", "busy": True, "title": "Gemini - 周报整理"})
+        hidden = _ok({"status": "hidden", "busy": False, "title": ""})
+        runner = FakeOsascript([busy, busy, hidden, busy])
+        steps = ((1120.0, 240.0), (1360.0, 480.0), (1840.0, 120.0), (1960.0, 240.0))
+        for at, interval in steps:
+            gemini_ax.drain_queue(self.fleet_home, self.sid, now=at, runner=runner, state_dir=self.state_dir, env={})
+            self.assertEqual((self._queue()["poll_interval"], self._queue()["next_poll_at"]), (interval, at + interval))
+
+    # 6. drain 的暂存文件跟调用方给的 state_dir 走
+    def test_drain_stages_text_under_the_given_state_dir(self):
+        self._write_member(chat_title="周报整理")
+        self._enqueue(1)
+        given = self.base / "given-state"
+        staged = []
+
+        def deliver(cmd, kwargs):
+            staged.append(cmd[6])
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"ok": True, "code": "delivered"}), "")
+
+        runner = FakeOsascript([_ok({"status": "idle", "busy": False}), deliver])
+        gemini_ax.drain_queue(self.fleet_home, self.sid, now=1120.0, runner=runner, state_dir=given, env={})
+        self.assertTrue(staged[0].startswith(str(given / "tmp") + os.sep), staged)
+        self.assertFalse((self.state_dir / "tmp").exists())
+
+
+class GeminiCliRelayAndReceiptTests(GeminiAxTestBase):
+    def _run_receipt_cli(self, *args, isolated=True):
+        env = dict(self.env)
+        if isolated:
+            env["FLEET_TEST_ISOLATED"] = "1"
+        else:
+            env.pop("FLEET_TEST_ISOLATED", None)
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "send-desktop.py"), *args],
+            env=env, capture_output=True, text=True, check=False, timeout=20,
+        )
+
+    def test_terminal_permission_denied_queues_for_board_relay_and_receipt_tracks_lifecycle(self):
+        self._write_member(chat_title="Starfix 总控")
+        perm_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        status = gemini_desktop.send(
+            self.fleet_home, self.sid, "终端请看板代投", "req-cli-relay-1",
+            now=1000.0, runner=perm_runner, state_dir=self.state_dir, env={},
+        )
+        self.assertEqual(status, "queued")
+        self.assertTrue(gemini_ax.has_pending(self.fleet_home, self.sid))
+
+        queued_receipt = gemini_desktop.receipt(self.fleet_home, self.sid, "req-cli-relay-1", env=self.env)
+        self.assertIsNotNone(queued_receipt)
+        self.assertEqual(queued_receipt["status"], "queued")
+        self.assertIn("等看板代投", queued_receipt.get("note", ""))
+
+        # CLI read-only receipt check while queued (does not touch osascript or trigger drain)
+        q_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-cli-relay-1", isolated=True)
+        self.assertEqual(q_proc.returncode, 0, q_proc.stderr)
+        self.assertTrue(q_proc.stdout.strip().startswith("QUEUED "), q_proc.stdout)
+        self.assertIn("等看板代投", q_proc.stdout)
+
+        # Board drains within 30s (does not wait 120s busy backoff)
+        board_runner = FakeOsascript([
+            _ok({"status": "idle", "busy": False, "title": "Gemini - Starfix 总控"}),
+            _ok({"ok": True, "code": "delivered", "reason": "已送到会话", "title": "Gemini - Starfix 总控"}),
+        ])
+        outcomes = gemini_desktop.drain_pending_queues(
+            self.fleet_home, now=1030.0, runner=board_runner, state_dir=self.state_dir, env={},
+        )
+        self.assertEqual(outcomes[self.sid]["sent"], 1)
+        self.assertEqual(outcomes[self.sid]["remaining"], 0)
+
+        # CLI read-only receipt check after board drain shows delivered
+        d_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-cli-relay-1", isolated=True)
+        self.assertEqual(d_proc.returncode, 0, d_proc.stderr)
+        self.assertTrue(d_proc.stdout.strip().startswith("DELIVERED "), d_proc.stdout)
+        self.assertIn("已送到会话", d_proc.stdout)
+
+    def test_send_desktop_end_to_end_permission_fallback_and_receipt(self):
+        import io
+        import runpy
+        from contextlib import redirect_stdout
+
+        self._write_member(chat_title="Starfix 总控")
+        send_script = SCRIPTS / "send-desktop.py"
+        perm_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        cli_env = dict(self.env)
+        cli_env.pop("FLEET_DISPATCH_SOURCE", None)
+        cli_env.pop("FLEET_DELIVERY_ID", None)
+
+        # Keep isolation checks safe: fake subprocess.run inside gemini_ax, never touch real osascript.
+        with patch.dict(os.environ, cli_env, clear=True), \
+                patch.object(gemini_ax, "_guard_real_desktop", return_value=None), \
+                patch.object(gemini_desktop.isolation_guard, "check_desktop", return_value=True), \
+                patch.object(gemini_ax.subprocess, "run", side_effect=perm_runner), \
+                patch.object(sys, "argv", [str(send_script), "gemini", self.sid, "来自终端的正经发话", "req-e2e-1"]), \
+                redirect_stdout(io.StringIO()) as out:
+            runpy.run_path(str(send_script), run_name="__main__")
+
+        self.assertEqual(out.getvalue().strip(), "QUEUED")
+        self.assertEqual(len(perm_runner.calls), 1)
+
+        # Read-only --receipt in a real isolated subprocess must NOT fail the queued item
+        q_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-e2e-1", isolated=True)
+        self.assertEqual(q_proc.returncode, 0, q_proc.stderr)
+        self.assertIn("QUEUED", q_proc.stdout)
+        self.assertIn("等看板代投", q_proc.stdout)
+        self.assertTrue(gemini_ax.has_pending(self.fleet_home, self.sid))
+
+        # Board drains and delivers
+        board_runner = FakeOsascript([
+            _ok({"status": "idle", "busy": False, "title": "Gemini - Starfix 总控"}),
+            _ok({"ok": True, "code": "delivered", "reason": "已送到会话", "title": "Gemini - Starfix 总控"}),
+        ])
+        outcomes = gemini_desktop.drain_pending_queues(
+            self.fleet_home, now=time.time() + 30.0, runner=board_runner, state_dir=self.state_dir, env={},
+        )
+        self.assertEqual(outcomes[self.sid]["sent"], 1)
+
+        d_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-e2e-1", isolated=True)
+        self.assertEqual(d_proc.returncode, 0, d_proc.stderr)
+        self.assertIn("DELIVERED", d_proc.stdout)
+        self.assertIn("已送到会话", d_proc.stdout)
+
+    def test_receipt_query_reports_failed_stage_with_reason_and_missing_receipt(self):
+        self._write_member(chat_title="Starfix 总控")
+        perm_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        gemini_desktop.send(
+            self.fleet_home, self.sid, "如果看板也没权限", "req-cli-fail-1",
+            now=1000.0, runner=perm_runner, state_dir=self.state_dir, env={},
+        )
+        # Board drain also encounters permission error -> fails queued item
+        board_perm = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        gemini_desktop.drain_pending_queues(
+            self.fleet_home, now=1030.0, runner=board_perm, state_dir=self.state_dir, env={},
+        )
+        f_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-cli-fail-1", isolated=True)
+        self.assertEqual(f_proc.returncode, 0, f_proc.stderr)
+        self.assertTrue(f_proc.stdout.strip().startswith("FAILED "), f_proc.stdout)
+        self.assertIn(gemini_ax.PERMISSION_ERROR, f_proc.stdout)
+
+        missing = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-does-not-exist", isolated=True)
+        self.assertEqual(missing.returncode, 1)
+        self.assertIn("FAILED", missing.stderr)
+
+        bad_args = self._run_receipt_cli("--receipt", "gemini", self.sid, isolated=True)
+        self.assertEqual(bad_args.returncode, 1)
+        self.assertIn("FAILED", bad_args.stderr)
+
+    def test_receipt_query_is_strictly_read_only_even_when_unisolated(self):
+        self._write_member(chat_title="Starfix 总控")
+        gemini_ax.enqueue_ax(
+            self.fleet_home, self.sid, "只读查回执绝不能触发排空", "req-ro-1",
+            expected_title="Starfix 总控", now=1000.0, wait="board",
+        )
+        queue_file = self.fleet_home / ".gemini-ax-queue" / f"{self.sid}.json"
+        before_bytes = queue_file.read_bytes()
+        ledger_dir = self.fleet_home / ".gemini-desktop-receipts"
+        self.assertFalse(ledger_dir.exists())
+
+        # Remove NO_AUTO_DRAIN to prove --receipt never calls drain_ax_queue or osascript
+        env = dict(self.env)
+        env.pop("STARFIX_GEMINI_NO_AUTO_DRAIN", None)
+        proc = subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "send-desktop.py"), "--receipt", "gemini", self.sid, "req-ro-1"],
+            env=env, capture_output=True, text=True, check=False, timeout=20,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("QUEUED", proc.stdout)
+        self.assertEqual(queue_file.read_bytes(), before_bytes)
+        self.assertFalse(ledger_dir.exists())
+
+    def test_other_errors_still_fail_without_queueing(self):
+        self._write_member(chat_title="Starfix 总控")
+        for code, reason in (
+            ("draft_not_empty", gemini_ax.DRAFT_NOT_EMPTY_ERROR),
+            ("title_mismatch", gemini_ax.TITLE_MISMATCH_ERROR),
+            ("offline", "Gemini 桌面版未运行"),
+        ):
+            with self.subTest(code=code):
+                runner = FakeOsascript([_ok({"ok": False, "code": code, "reason": reason})])
+                with self.assertRaisesRegex(RuntimeError, re.escape(reason)):
+                    gemini_desktop.send(
+                        self.fleet_home, self.sid, "其他错误不入队", f"req-err-{code}",
+                        now=1000.0, runner=runner, state_dir=self.state_dir, env={},
+                    )
+                self.assertFalse(gemini_ax.has_pending(self.fleet_home, self.sid))
+
+    def test_starfix_app_and_board_paths_keep_permission_error_behavior(self):
+        self._write_member(chat_title="Starfix 总控")
+        # 1. Starfix App path (FLEET_DISPATCH_SOURCE=client + FLEET_DELIVERY_ID) still fails on permission error
+        app_env = {"FLEET_DISPATCH_SOURCE": "client", "FLEET_DELIVERY_ID": "req-app-perm-1"}
+        app_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        with self.assertRaises(RuntimeError) as ctx:
+            gemini_desktop.send(
+                self.fleet_home, self.sid, "来自 App 的消息", "req-app-perm-1",
+                now=1000.0, runner=app_runner, state_dir=self.state_dir, env=app_env,
+            )
+        self.assertEqual(str(ctx.exception), gemini_ax.PERMISSION_ERROR)
+        self.assertFalse(gemini_ax.has_pending(self.fleet_home, self.sid))
+
+        # 2. Starfix App path with permission still delivers immediately
+        ok_runner = FakeOsascript([_ok({"ok": True, "code": "delivered", "reason": "已送到会话"})])
+        self.assertEqual(
+            gemini_desktop.send(
+                self.fleet_home, self.sid, "App 有权限直达", "req-app-ok-1",
+                now=1001.0, runner=ok_runner, state_dir=self.state_dir, env=app_env,
+            ),
+            "delivered",
+        )
+
+        # 3. Starfix board path (allow_board_relay=False) still fails on permission error
+        board_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        with self.assertRaises(RuntimeError) as ctx2:
+            gemini_desktop.send(
+                self.fleet_home, self.sid, "看板自己发话", "req-board-perm-1",
+                now=1002.0, runner=board_runner, state_dir=self.state_dir, env={},
+                allow_board_relay=False,
+            )
+        self.assertEqual(str(ctx2.exception), gemini_ax.PERMISSION_ERROR)
+        self.assertFalse(gemini_ax.has_pending(self.fleet_home, self.sid))
+
+    def test_mcp_queue_receipt_is_readable_via_cli(self):
+        self._write_member(chat_title=None)
+        status = gemini_desktop.send(
+            self.fleet_home, self.sid, "走 MCP 队列的消息", "req-mcp-rcpt-1",
+            now=1000.0, runner=FakeOsascript([]), state_dir=self.state_dir, env={},
+        )
+        self.assertEqual(status, "queued")
+        q_proc = self._run_receipt_cli("--receipt", "gemini", self.sid, "req-mcp-rcpt-1", isolated=True)
+        self.assertEqual(q_proc.returncode, 0, q_proc.stderr)
+        self.assertTrue(q_proc.stdout.strip().startswith("QUEUED "), q_proc.stdout)
+
+        claimed = ctl.claim_next(session_id=self.sid)
+        self.assertIsNotNone(claimed)
+        d_proc = self._run_receipt_cli("--receipt=req-mcp-rcpt-1", "gemini", self.sid, isolated=True)
+        self.assertEqual(d_proc.returncode, 0, d_proc.stderr)
+        self.assertTrue(d_proc.stdout.strip().startswith("DELIVERED "), d_proc.stdout)
+        self.assertIn("已送到会话", d_proc.stdout)
+
+    def test_board_relay_second_message_inherits_note_and_busy_starts_base_backoff(self):
+        self._write_member(chat_title="Starfix 总控")
+        perm_runner = FakeOsascript([(1, "", PERMISSION_STDERR)])
+        self.assertEqual(
+            gemini_desktop.send(
+                self.fleet_home, self.sid, "第一条等代投", "req-rel-1",
+                now=1000.0, runner=perm_runner, state_dir=self.state_dir, env={},
+            ),
+            "queued",
+        )
+        # Second message hits has_pending without calling osascript and keeps board-relay note
+        self.assertEqual(
+            gemini_desktop.send(
+                self.fleet_home, self.sid, "第二条也等代投", "req-rel-2",
+                now=1005.0, runner=perm_runner, state_dir=self.state_dir, env={},
+            ),
+            "queued",
+        )
+        self.assertEqual(len(perm_runner.calls), 1)
+        r2 = gemini_desktop.receipt(self.fleet_home, self.sid, "req-rel-2", env=self.env)
+        self.assertEqual(r2["status"], "queued")
+        self.assertIn("等看板代投", r2.get("note", ""))
+
+        # Board checks at +30s and finds Gemini busy -> base 120s backoff (next=1150) and note updated
+        board_runner = FakeOsascript([
+            _ok({"status": "busy", "busy": True, "title": "Gemini - Starfix 总控"}),
+            _ok({"status": "idle", "busy": False, "title": "Gemini - Starfix 总控"}),
+            _ok({"ok": True, "code": "delivered", "reason": "已送到会话"}),
+        ])
+        busy_out = gemini_desktop.drain_pending_queues(
+            self.fleet_home, now=1030.0, runner=board_runner, state_dir=self.state_dir, env={},
+        )
+        self.assertTrue(busy_out[self.sid].get("busy"))
+        qstate = json.loads((self.fleet_home / ".gemini-ax-queue" / f"{self.sid}.json").read_text(encoding="utf-8"))
+        self.assertEqual(qstate["poll_interval"], 120.0)
+        self.assertEqual(qstate["next_poll_at"], 1150.0)
+        self.assertEqual(gemini_desktop.receipt(self.fleet_home, self.sid, "req-rel-1", env=self.env)["note"],
+                         gemini_ax.BUSY_QUEUED_NOTE)
+
+        # At 1150s -> delivers first item, leaves second queued
+        done_out = gemini_desktop.drain_pending_queues(
+            self.fleet_home, now=1150.0, runner=board_runner, state_dir=self.state_dir, env={},
+        )
+        self.assertEqual(done_out[self.sid]["sent"], 1)
+        self.assertEqual(done_out[self.sid]["remaining"], 1)
+        self.assertEqual(gemini_desktop.receipt(self.fleet_home, self.sid, "req-rel-1", env=self.env)["status"], "delivered")
+        self.assertEqual(gemini_desktop.receipt(self.fleet_home, self.sid, "req-rel-2", env=self.env)["status"], "queued")
+
+    def test_isolated_receipt_query_ignores_outside_mcp_queue(self):
+        with tempfile.TemporaryDirectory() as outside_tmp:
+            outside_mcp = Path(outside_tmp) / "outside-mcp"
+            ctl.enqueue("外部队列任务", session_id=self.sid, request_id="req-outside-1", root=outside_mcp)
+            env = dict(self.env, FLEET_TEST_ISOLATED="1", STARFIX_MCP_DIR=str(outside_mcp))
+            proc = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS / "send-desktop.py"), "--receipt", "gemini", self.sid, "req-outside-1"],
+                env=env, capture_output=True, text=True, check=False, timeout=20,
+            )
+            self.assertEqual(proc.returncode, 1)
+            self.assertIn("FAILED", proc.stderr)
 
 
 if __name__ == "__main__":

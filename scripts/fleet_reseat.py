@@ -1,5 +1,6 @@
 """Switch the seat of one live, registered Claude member after a verified normal exit."""
 import asyncio
+from dataclasses import replace
 import json
 import math
 import os
@@ -227,6 +228,17 @@ async def reseat(tools, path, home, args):
     return result.code, result.detail
 
 
+def verification_failure(error, *, recovery="none"):
+    # iTerm 会包装原异常，保留实际失败的类型和首行。
+    shown = error
+    if (error.__cause__ is not None and type(error).__name__ == "ImportErrorDetail"
+            and str(error).startswith("无法完成 iTerm2 操作")):
+        shown = error.__cause__
+    line = next((part.strip() for part in str(shown).splitlines() if part.strip()), "")
+    detail = "座位验收失败：" + type(shown).__name__ + ((" " + line) if line else "")
+    return Result("FAILED", detail, reason="verification_failed", recovery=recovery)
+
+
 def run(tools, path, home, args):
     saved = read_table(path)[0].get(args.key)
     if not isinstance(saved, dict) or args.key.startswith("_") or "import_token" in saved:
@@ -235,17 +247,25 @@ def run(tools, path, home, args):
         return unsupported("not_claude")
     if args.wait < 0 or (args.max_context is not None and args.max_context < 0):
         raise ValueError("等待时间和上下文上限须为非负整数")
+    backend = saved.get("backend", "iterm")
+    pending = backend == "iterm" and saved.get("reseat_unverified")
     try:
-        if saved.get("backend") == "tmux":
+        if backend == "tmux":
             return asyncio.run(tmux_reseat(tools, path, home, args))
-        if saved.get("backend", "iterm") == "iterm":
-            from fleet_iterm_reseat import binding_reason, switch
-            if reason := binding_reason(saved):
-                return unsupported(reason)
+        if backend != "iterm":
+            return unsupported("unsupported_backend")
+        from fleet_iterm_reseat import binding_reason, switch
+        if reason := binding_reason(saved):
+            result = unsupported(reason)
+        else:
             result = tools.with_iterm(lambda terminal: switch(tools, terminal, path, saved, args), tools.ITermControl)
-            return record_recovery(path, args.key, saved, result)
-        return unsupported("unsupported_backend")
+            pending = pending or result.recovery == "unverified"
+            record_recovery(path, args.key, saved, result)
     except move.ProUnavailable:
-        return failed("pro_unavailable")
-    except Exception:
-        return failed("verification_failed")
+        result = failed("pro_unavailable")
+    except Exception as error:
+        result = verification_failure(error)
+    # 只有本次核实成功或已核实回滚才能解除待核实状态。
+    if pending and result.code not in ("OK", "ALREADY") and result.recovery != "restored_original":
+        return replace(result, seat=None, recovery="unverified")
+    return result

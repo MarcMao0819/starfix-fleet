@@ -690,6 +690,12 @@ body.client-page .mrow .mn {
   text-overflow: clip;
   overflow-wrap: anywhere;
 }
+body.client-page .mrow .rail-direction {
+  color: var(--acc-ink);
+  font-weight: 680;
+  white-space: nowrap;
+  margin-inline-end: .1em;
+}
 body.client-page .mrow.is-owner .mn { font-weight: 620; }
 body.client-page .mrow[data-rank="书记"] .mn { font-weight: 620; }
 body.client-page .mrow .ms {
@@ -703,6 +709,8 @@ body.client-page .mrow .ms {
   overflow: hidden;
 }
 body.client-page .mrow .ms[data-state="working"] { color: var(--warm); }
+body.client-page .mrow .ms[data-state="exited"] { color: var(--hot); }
+body.client-page .mrow .ms[data-state="confirm"],
 body.client-page .mrow .ms[data-state="asking"] { color: var(--ask); }
 body.client-page .mrow .ms[data-state="blocked"],
 body.client-page .mrow .ms[data-state="waiting"] { color: var(--block); }
@@ -713,6 +721,13 @@ body.client-page .mrow .ms .ms-st {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+body.client-page .mrow .ms:is([data-state="confirm"], [data-state="blocked"], [data-state="exited"]) .ms-st {
+  padding-inline: 4px;
+  border-radius: 4px;
+  font-weight: 600;
+  color: color-mix(in srgb, currentColor 80%, var(--ink));
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
 body.client-page .mrow .ms .mx {
   color: var(--faint);

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
+
+const require = createRequire(import.meta.url);
 import { activityLine, appendMessages, configureTranscript, parseTimeMs, formatTimeDivider, renderTranscript, setTranscriptActivity, syncPending }
   from '../Sources/FleetApp/Resources/web/chat.js';
 
@@ -335,6 +338,191 @@ test('member transcripts sync pending messages without delivery dependencies', (
     assert.match(el.textContent, /Please confirm/);
     assert.equal(el.class('delivery-tag'), undefined);
   }
+});
+
+test('a written row keeps its label until the later stage, without a resend prompt', () => {
+  const { stageNote, deliveryNote } = require('../Sources/FleetApp/Resources/web/member-chat.js');
+  const { Fleet } = require('../Sources/FleetApp/Resources/web/fleet.js');
+  const paint = (tag, item, lang) => {
+    const staged = stageNote(item.deliveryStage, item.deliveryEvidence, item.deliveryQueue);
+    tag.textContent = Fleet.tr(staged || deliveryNote(item.deliveryStatus, true), lang);
+    tag.dataset.deliveryStatus = item.deliveryStatus;
+  };
+  const { el } = fixture();
+  const written = { deliveryId: 'say-1', recipientKey: 'pilot', text: '核对窗口', deliveryStatus: 'delivered', deliveryStage: 'written', deliveryEvidence: 'transcript' };
+  syncPending(el, [], 'zh', [written], paint, 'pilot');
+  assert.match(el.textContent, /已写入/);
+  assert.equal(el.textContent.includes('请先查看对话再重发'), false);
+  const unconfirmed = { ...written, deliveryStatus: 'unconfirmed', deliveryStage: 'unconfirmed', deliveryEvidence: 'screen' };
+  syncPending(el, [], 'zh', [unconfirmed], paint, 'pilot');
+  assert.match(el.textContent, /未确认（读屏），请先查看对话再重发/);
+  const delivered = { ...written, deliveryStage: 'delivered', deliveryEvidence: 'transcript' };
+  syncPending(el, [], 'zh', [delivered], paint, 'pilot');
+  assert.match(el.textContent, /已送达/);
+  assert.equal(el.textContent.includes('已写入'), false);
+  assert.equal(el.textContent.includes('请先查看对话再重发'), false);
+  const english = fixture();
+  const base = { deliveryId: 'say-2', recipientKey: 'pilot', text: '另一句', deliveryStatus: 'unconfirmed', deliveryStage: 'unconfirmed', deliveryEvidence: 'screen' };
+  syncPending(english.el, [], 'en', [{ ...base, deliveryStatus: 'delivered', deliveryStage: 'written', deliveryEvidence: 'transcript' }], paint, 'pilot');
+  syncPending(english.el, [], 'en', [base], paint, 'pilot');
+  assert.match(english.el.textContent, /Unconfirmed \(screen check\)\. Check the conversation before resending\./);
+  syncPending(english.el, [], 'en', [{ ...base, deliveryStatus: 'delivered', deliveryStage: 'delivered', deliveryEvidence: 'transcript' }], paint, 'pilot');
+  assert.match(english.el.textContent, /Delivered/);
+  assert.equal(english.el.textContent.includes('Unconfirmed'), false);
+  assert.equal(english.el.textContent.includes('screen check'), false);
+});
+
+test('直投落盘后在唯一原生气泡上更新阶段，回执移出时保留原文', () => {
+  const text = '请核对\n最后一行';
+  const wrapped = `<pasted_content id="a2b3">\n${text}\n</pasted_content id="a2b3">`;
+  const paint = (tag, item) => { tag.textContent = item.deliveryStage; };
+  for (const first of ['written', 'unconfirmed', 'delivered']) {
+    const { el } = fixture();
+    const rows = () => el.all(node => node.tag === 'article');
+    const update = stage => syncPending(el, [], 'zh', [{
+      deliveryId: 'say-one', recipientKey: 'pilot', text, deliveryStage: stage,
+      deliveryStatus: stage === 'written' ? 'delivered' : stage, deliveryEvidence: 'transcript',
+    }], paint, 'pilot');
+    if (first !== 'delivered') {
+      update(first);
+      assert.equal(rows().length, 1);
+      assert.equal(el.class('delivery-tag').textContent, first);
+    }
+    appendMessages(el, [message('input', wrapped, 'user'), message('answer', text)]);
+    const original = rows().find(row => row.dataset.messageId === 'input');
+    for (const stage of [first, 'delivered', 'delivered']) {
+      update(stage);
+      assert.deepEqual(rows().map(row => row.dataset.messageId), ['input', 'answer']);
+      assert.equal(rows()[0], original);
+      assert.equal(original.dataset.text, wrapped);
+      assert.equal(original.class('delivery-tag').textContent, stage);
+      assert.equal(el.all(node => node.className === 'delivery-tag').length, 1);
+    }
+    syncPending(el, [], 'zh', [], paint, 'pilot');
+    assert.equal(rows()[0], original);
+    assert.equal(rows().length, 2);
+    assert.equal(el.class('delivery-tag'), undefined);
+  }
+});
+
+test('直投不按正文认领更早的输入、同文多条或另一条排队消息', () => {
+  const text = '同一句';
+  const at = 1797000000;
+  const item = { deliveryId: 'say-one', recipientKey: 'pilot', text, at,
+    deliveryStatus: 'delivered', deliveryStage: 'written', deliveryEvidence: 'transcript' };
+  const native = (id, time) => ({ ...message(id, text, 'user'), time });
+  for (const [inputs, extra] of [
+    [[native('old', at - 60)], []],
+    [[native('one', at), native('two', at + 1)], []],
+    [[native('one', at)], [{ ...item, deliveryId: 'say-two', deliveryStatus: 'queued', deliveryStage: 'queued' }]],
+  ]) {
+    const { el } = fixture();
+    renderTranscript(el, inputs);
+    syncPending(el, [], 'zh', [item, ...extra], (tag, row) => { tag.textContent = row.deliveryStage; }, 'pilot');
+    const rows = el.all(node => node.tag === 'article');
+    assert.equal(rows.length, inputs.length + extra.length + 1);
+    assert.equal(rows.filter(row => !row.dataset.placeholder && row.class('delivery-tag')).length, 0);
+    assert.equal(rows.find(row => row.dataset.deliveryId === 'say-one').class('delivery-tag').textContent, 'written');
+  }
+});
+
+function receiptScene(text = '继续') {
+  const { el } = fixture();
+  const at = 1797001000;
+  const input = (id, time, body = text) => ({ ...message(id, body, 'user'), time });
+  const segment = { ...message('seg-1', '新会话'), type: 'notice', kind: 'segment', at };
+  const receipt = (deliveryId, deliveryStage, time) => ({
+    deliveryId, recipientKey: 'pilot', text, at: time, deliveryStage, deliveryEvidence: 'screen',
+    deliveryStatus: deliveryStage === 'written' ? 'delivered' : deliveryStage,
+  });
+  const rows = () => el.all(node => node.tag === 'article' && node.className.includes('chat-user'));
+  const sync = (items, pending = []) => syncPending(el, pending, 'zh', items,
+    (tag, item) => { tag.textContent = item.deliveryStage || item.deliveryStatus; }, 'pilot');
+  return { el, at, input, segment, receipt, rows, sync };
+}
+
+test('上段直投不能标记新段同文输入，也不能补到新段末尾', () => {
+  for (const stage of ['unconfirmed', 'written', 'delivered']) {
+    const { el, at, input, segment, receipt, rows, sync } = receiptScene();
+    renderTranscript(el, [segment, input('new-u', at + 60)]);
+    sync([receipt('say-old', stage, at - 1000)]);
+    assert.deepEqual(rows().map(row => row.dataset.messageId), ['new-u']);
+    assert.equal(rows()[0].dataset.deliveryId, undefined, stage);
+    assert.equal(el.class('delivery-tag'), undefined);
+  }
+});
+
+test('新段不同文输入旁没有旧占位，仍在实时队列里的投递例外', () => {
+  const { el, at, input, segment, receipt, rows, sync } = receiptScene();
+  renderTranscript(el, [segment, input('new-other', at + 60, '别的事')]);
+  const items = [receipt('old-unconf', 'unconfirmed', at - 1000), receipt('old-written', 'written', at - 1000)];
+  sync(items);
+  assert.deepEqual(rows().map(row => row.dataset.messageId), ['new-other']);
+  sync(items, [{ id: 'old-written', status: 'queued', text: '继续' }]);
+  assert.deepEqual(rows().map(row => row.dataset.messageId), ['old-written', 'new-other']);
+  sync(items);
+  assert.deepEqual(rows().map(row => row.dataset.messageId), ['new-other']);
+});
+
+test('回执时间缺失不认领带时间的原生输入，段首两秒内允许时差', () => {
+  const { el, at, input, segment, receipt, rows, sync } = receiptScene();
+  renderTranscript(el, [segment, input('new-u', at)]);
+  sync([receipt('unknown', 'delivered', 0)]);
+  assert.equal(rows()[0].dataset.deliveryId, undefined);
+  sync([receipt('edge', 'delivered', at - 2)]);
+  assert.equal(rows()[0].dataset.deliveryId, 'edge');
+});
+
+test('同段第二条同文直投先送达再落盘，原生两行齐全就撤掉占位', () => {
+  for (const landedFirst of [true, false]) {
+    const { el, at, input, receipt, rows, sync } = receiptScene('好的');
+    renderTranscript(el, [input('u1', at)]);
+    sync([receipt('say-2', 'written', at + 60)]);
+    assert.deepEqual(rows().map(row => row.dataset.messageId), ['u1', 'say-2']);
+    const delivered = receipt('say-2', 'delivered', at + 60);
+    if (!landedFirst) {
+      sync([delivered]);
+      assert.equal(rows()[1].class('delivery-tag').textContent, 'delivered');
+    }
+    appendMessages(el, [input('u2', at + 61)]);
+    sync([delivered]);
+    sync([delivered]);
+    assert.deepEqual(rows().map(row => row.dataset.messageId), ['u1', 'u2']);
+    assert.equal(el.class('delivery-tag'), undefined);
+  }
+});
+
+test('旧送达不占普通排队的唯一匹配，跨段回执也不影响本段直投', () => {
+  for (const divided of [true, false]) {
+    const { el, at, input, segment, receipt, rows, sync } = receiptScene();
+    renderTranscript(el, [...(divided ? [segment] : []), input('new-u', at + 60)]);
+    const old = receipt('say-old', 'delivered', at - 1000);
+    sync([old], [{ id: 'pend-1', status: 'queued', text: '继续' }]);
+    assert.deepEqual(rows().map(row => row.dataset.messageId), ['new-u']);
+    assert.ok(rows()[0].class('chat-queued'));
+    assert.equal(rows()[0].dataset.deliveryId, undefined);
+    if (divided) {
+      for (const stage of ['written', 'delivered']) {
+        sync([old, receipt('say-new', stage, at + 59)]);
+        assert.deepEqual(rows().map(row => row.dataset.messageId), ['new-u']);
+        assert.equal(rows()[0].dataset.deliveryId, 'say-new');
+        assert.equal(rows()[0].class('delivery-tag').textContent, stage);
+      }
+    }
+  }
+});
+
+test('排队失败清掉旧阶段，原行不再占用另一个排队项的唯一匹配', () => {
+  const { el, at, input, receipt, rows } = receiptScene();
+  renderTranscript(el, [input('input', at)]);
+  const item = Object.freeze({ ...receipt('q-fail', 'queued', at), deliveryQueue: 'cli' });
+  let failed;
+  syncPending(el, [{ id: 'q-fail', text: '继续', status: 'failed' }, { id: 'q-live', text: '继续', status: 'queued' }],
+    'zh', [item], (_, row) => { failed = row; }, 'pilot');
+  assert.equal(failed.deliveryStatus, 'queue-failed');
+  for (const field of ['deliveryStage', 'deliveryEvidence', 'deliveryQueue']) assert.equal(field in failed, false);
+  assert.equal(rows().length, 2);
+  assert.ok(rows().find(row => row.dataset.messageId === 'input').class('chat-queued'));
 });
 
 test('不再跟踪显示灰字，不显示排队中', () => {
@@ -872,4 +1060,22 @@ test('programmatic scroll restoration after prepending a short history page does
   el.events.scroll();
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ['h1.segA.b.0000', 'h1.seg0.b.0001']);
+});
+
+test('不再跟踪的旧队列标记不占普通排队名额', () => {
+  const { el, at, input, receipt, rows } = receiptScene();
+  renderTranscript(el, [input('input', at)]);
+  const queue = { ...receipt('lost', 'queued', at), deliveryQueue: 'cli' };
+  syncPending(el, [{ id: 'lost', text: '继续', status: 'untracked' }, { id: 'live', text: '继续', status: 'queued' }],
+    'zh', [queue], undefined, 'pilot');
+  assert.equal(rows().length, 2);
+  assert.ok(rows().find(row => row.dataset.messageId === 'input').class('chat-queued'));
+});
+
+test('分段通知缺少时间时仍用新段首条记录隔离历史回执', () => {
+  const { el, at, input, segment, receipt, rows, sync } = receiptScene();
+  renderTranscript(el, [{ ...segment, at: undefined }, input('new-u', at)]);
+  sync([receipt('old', 'unconfirmed', at - 3)]);
+  assert.equal(rows().length, 1);
+  assert.equal(rows()[0].dataset.deliveryId, undefined);
 });

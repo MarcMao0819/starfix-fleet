@@ -256,6 +256,24 @@ function roomHarness() {
   return { room, painted, sent };
 }
 
+test('浮窗发话和聊天室重发都带房间标记，各用自己的投递号', async () => {
+  const { room, sent } = roomHarness();
+  await new Promise(resolve => setImmediate(resolve));
+  const originalText = '请回话';
+  const first = room.sendExternal(originalText);
+  assert.equal(first.ok, true);
+  assert.equal(room.receipt(first.id, 'untracked'), true);
+  room.retry({recipientKey: 'lead-1', deliveryId: first.id, originalText, room: true});
+  assert.equal(sent.length, 2);
+  for (const message of sent) {
+    assert.deepEqual({...message}, {type: 'say', id: message.id, to: 'lead-1', text: originalText, room: true});
+    assert.match(message.id, /^[A-Za-z0-9._-]{1,80}$/);
+  }
+  assert.equal(sent[0].id, first.id);
+  assert.notEqual(sent[1].id, first.id);
+  room.sync(null);
+});
+
 test('排队回执到达后，聊天室那条改为已送达', async () => {
   const { room, painted } = roomHarness();
   await new Promise((resolve) => setImmediate(resolve));

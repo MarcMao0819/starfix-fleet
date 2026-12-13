@@ -64,12 +64,23 @@ struct DeliveryIslandTests {
         config.websiteDataStore = .nonPersistent()
         let web = WKWebView(frame: .zero, configuration: config)
         let path = try #require(file.path.addingPercentEncoding(withAllowedCharacters: .alphanumerics))
-        web.loadHTMLString("<a id='file' href='fleet-delivery:\(path)'>Open</a>", baseURL: nil)
-        let deadline = Date().addingTimeInterval(8)
-        while web.isLoading && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        // 页面加载完成时链接还在模板里，下一轮事件循环才挂到正文。
+        web.loadHTMLString("<body><template id='sample'><a id='file' href='fleet-delivery:\(path)'>Open</a></template></body>", baseURL: nil)
+        try #require(try await AppTestWait.until {
+            guard !web.isLoading else { return false }
+            return try await web.evaluateJavaScript("Boolean(document.getElementById('sample'))") as? Bool == true
+        })
+        let presentAtLoad = try await web.evaluateJavaScript("""
+            setTimeout(() => document.body.append(document.getElementById('sample').content), 0);
+            Boolean(document.getElementById('file'))
+            """) as? Bool
+        try #require(presentAtLoad == false)
+        try #require(try await AppTestWait.until {
+            try await web.evaluateJavaScript("Boolean(document.getElementById('file'))") as? Bool == true
+        })
         web.navigationDelegate = bridge
         _ = try await web.evaluateJavaScript("document.getElementById('file').click(); true")
-        while opened.isEmpty && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(try await AppTestWait.until { !opened.isEmpty })
         #expect(opened.map(\.path) == [file.resolvingSymlinksInPath().path])
         let script = root.appendingPathComponent("sample.command")
         try Data().write(to: script)

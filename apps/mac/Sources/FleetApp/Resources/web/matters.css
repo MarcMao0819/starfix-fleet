@@ -1,7 +1,7 @@
 body.client-page .matter-page { width: min(100%, 54rem); margin: 0 auto; padding: 8px 0 24px; display: grid; gap: 14px; }
 .matter-page summary { cursor: pointer; }
 .matter-page .matter-summary { padding: 9px 0; color: var(--ink2); }
-.matter-summary b { margin-right: .8em; }
+.matter-summary b { display: inline-block; min-inline-size: min(5em, 100%); margin-inline-end: .8em; overflow-wrap: anywhere; }
 .matter-summary small, .matter-meta { color: var(--sub); }
 .matter-page p { margin: 5px 0; overflow-wrap: anywhere; }
 .matter-page details p { font-size: 13px; line-height: 1.6; }
@@ -9,13 +9,54 @@ body.client-page .matter-page { width: min(100%, 54rem); margin: 0 auto; padding
 .matter-alert { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 7px 0; }
 .matter-page button { cursor: pointer; }
 .matter-page .tool-btn { flex: none; }
-.matter-item { padding: 6px 12px; }
+.matter-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 10px 12px;
+  overflow-wrap: anywhere;
+}
+.matter-line .matter-item > p { min-width: 0; margin: 0; line-height: 1.55; }
+.matter-item .matter-title { flex: 1 1 auto; font-weight: 600; color: var(--ink); }
+.matter-line .matter-item .matter-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.matter-item .matter-step { display: flex; gap: .7em; flex-basis: 100%; color: var(--ink2); }
+.matter-step-label { flex: none; color: var(--sub); }
+/* 收起自写答案时，两个次要操作并排。展开后仍给输入和发送留整行。 */
+.matter-page .rp-q { overflow-wrap: anywhere; }
+.matter-page .rp-q:has(> .custom-answer:not([open]) + .matter-foot) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+}
+.matter-page .rp-q > :not(.custom-answer, .matter-foot) { grid-column: 1 / -1; }
+.matter-page .rp-q .matter-summary { padding-block: 5px; }
+body.client-page .matter-page .rp-q .from { margin-bottom: 3px; }
 .matter-page .opts { margin-top: 8px; }
-body.client-page .matter-page .opts button { height: auto; min-height: 29px; text-align: start; padding-block: 4px; }
+body.client-page .matter-page .opts button { height: auto; min-height: 29px; text-align: start; padding-block: 4px; overflow-wrap: anywhere; }
 .matter-page .custom-answer { margin-top: 8px; }
 .matter-page .custom-answer input { width: min(70%, 26rem); padding: 6px 9px; border: 1px solid var(--line2); border-radius: 6px; color: var(--ink); background: var(--card); }
 .matter-page .rp-answer { white-space: pre-line; }
-.matter-page .matter-summary small { display: inline-block; font-variant-numeric: tabular-nums; }
+.matter-summary .matter-count {
+  display: inline-block;
+  margin-inline-end: .8em;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+.matter-status.is-waiting, .matter-count.is-waiting { color: var(--ink2); font-weight: 550; }
+.matter-status.is-blocked, .matter-count.is-blocked { color: color-mix(in srgb, var(--block) 80%, var(--ink)); font-weight: 600; }
+.matter-due.is-overdue, .matter-count.is-overdue { color: var(--hot); font-weight: 600; }
 .matter-page .from { white-space: pre-line; }
 .member-matters { flex: none; max-height: 32%; overflow: auto; padding: 0 14px; background: var(--sunk); }
 #matterNotice { margin: 0; padding: 6px 16px; color: var(--block); }

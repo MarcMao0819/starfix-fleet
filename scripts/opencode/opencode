@@ -35,7 +35,7 @@ def configuration(profile, port):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=("mini",))
+    parser.add_argument("command", choices=("mini", "login"))
     parser.add_argument("--standalone", action="store_true", required=True)
     parser.add_argument("--profile", choices=MODELS, required=True)
     parser.add_argument("--model")
@@ -48,8 +48,13 @@ def main():
     home = Path.home().resolve()
     fleet = Path(os.environ.get("FLEET_HOME", home / "fleet-data")).resolve()
     config, ledger = locations(home, fleet)
-    check(profile, home, fleet)
-    port = None if profile == "google-ultra" else json.loads(config.read_bytes())["port"]
+    login = args.command == "login"
+    if login:
+        if profile != "google-ultra" or args.session or args.model:
+            parser.error("login requires the Ultra profile")
+        port = None
+    else:
+        port = check(profile, home, fleet)
     content = json.dumps(configuration(profile, port), separators=(",", ":"))
     root = directory(profile, home)
     env = {k: os.environ[k] for k in ("TERM", "COLORTERM", "LANG", "LC_CTYPE", "TMUX", "TMUX_PANE") if k in os.environ}
@@ -74,11 +79,18 @@ def main():
         policy.append('(deny file-read* file-write* (subpath ' + json.dumps(str(path.resolve())) + '))')
     for path in (ledger, SCRIPTS, executable(home).parent):
         policy.append('(deny file-write* (subpath ' + json.dumps(str(path.resolve())) + '))')
-    policy += ['(deny process-exec (literal "/usr/bin/open") (literal "/usr/bin/osascript") (literal "/usr/sbin/screencapture"))']
+    policy += ['(deny process-exec (literal "/usr/bin/osascript") (literal "/usr/sbin/screencapture"))']
+    if not login:
+        policy.append('(deny process-exec (literal "/usr/bin/open"))')
     if profile != "google-ultra":
         policy += ['(deny network-outbound (remote ip "*:*"))',
                    '(allow network-outbound (remote ip "localhost:*"))']
-    argv = ["/usr/bin/sandbox-exec", "-p", "\n".join(policy), str(executable(home)), "mini", "--standalone", "--model", model]
+    argv = ["/usr/bin/sandbox-exec", "-p", "\n".join(policy), str(executable(home))]
+    if login:
+        os.chdir(env["HOME"])
+        argv.extend(["auth", "login", model.split("/")[0], "--standalone", "--log-level", "none"])
+    else:
+        argv.extend(["mini", "--standalone", "--model", model])
     if args.session:
         argv.extend(["--session", args.session])
     os.execve(argv[0], argv, env)

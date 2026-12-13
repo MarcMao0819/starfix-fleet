@@ -309,18 +309,20 @@ PY
 
 publish_files() {
   local app="$FROM/Starfix.app"
-  local zip="$FROM/Starfix.zip"
-  local dmg="$FROM/Starfix.dmg"
-  if [ ! -d "$app" ] || [ ! -f "$zip" ] || [ ! -f "$dmg" ]; then
-    echo "找不到安装包。需要程序、压缩包和安装盘都在。" >&2
+  local version build commit built_at
+  source "$MAC_DIR/scripts/release-names.sh"
+  version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" 2>/dev/null || true)"
+  build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist" 2>/dev/null || true)"
+  release_names "$version" "$build"
+  local zip="$FROM/$RELEASE_STEM.zip" dmg="$FROM/$RELEASE_STEM.dmg"
+  if [ ! -f "$zip" ] || [ ! -f "$dmg" ]; then
+    echo "找不到与程序版本相符的压缩包和安装盘。" >&2
     exit 1
   fi
   scan_app "$app"
-  local build commit built_at
-  build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist" 2>/dev/null || true)"
   commit="$(/usr/libexec/PlistBuddy -c 'Print :FleetCommit' "$app/Contents/Info.plist" 2>/dev/null || true)"
   built_at="$(/usr/libexec/PlistBuddy -c 'Print :FleetBuiltAt' "$app/Contents/Info.plist" 2>/dev/null || true)"
-  if ! [[ "$build" =~ ^[0-9]+$ ]] || [ -z "$commit" ] || [ -z "$built_at" ]; then
+  if [ -z "$commit" ] || [ -z "$built_at" ]; then
     echo "程序包里的版本不完整，已停止发布。" >&2
     exit 1
   fi
@@ -363,33 +365,33 @@ PY
   mkdir -p -- "$REL"
   # The installed Fleet updater only recognizes an actual Fleet.app at the zip root.
   # The manual download keeps the public Starfix.app name.
-  local update_zip="Starfix-update-$build.zip"
   (
     stage="$(mktemp -d "$REL/.update.XXXXXX")"
     trap 'rm -rf -- "$stage"' EXIT
     ditto "$app" "$stage/Fleet.app"
-    ditto -c -k --keepParent "$stage/Fleet.app" "$stage/$update_zip"
-    mv -f -- "$stage/$update_zip" "$REL/$update_zip"
+    ditto -c -k --keepParent "$stage/Fleet.app" "$stage/$UPDATE_ZIP"
+    mv -f -- "$stage/$UPDATE_ZIP" "$REL/$UPDATE_ZIP"
   )
-  cp -f -- "$zip" "$REL/Starfix.zip"
-  cp -f -- "$dmg" "$REL/Starfix.dmg"
-  python3 - "$REL" "$build" "$commit" "$built_at" "$update_zip" "$app/Contents/Resources/changelog.json" <<'PY'
+  cp -f -- "$zip" "$dmg" "$REL/"
+  python3 - "$REL" "$version" "$build" "$commit" "$built_at" "$RELEASE_STEM" "$UPDATE_ZIP" "$INSTALL_PKG" \
+    "$app/Contents/Resources/changelog.json" <<'PY'
 import hashlib
 import html
 import json
 import sys
 from pathlib import Path
 
-directory, build, commit, built_at, update_zip, changelog = sys.argv[1:]
+directory, version, build, commit, built_at, stem, update_zip, installer, changelog = sys.argv[1:]
 root = Path(directory)
 digest = hashlib.sha256((root / update_zip).read_bytes()).hexdigest()
 payload = {
+    "version": version,
     "build": int(build),
     "commit": commit,
     "built_at": built_at,
     "zip": update_zip,
     "zip_sha256": digest,
-    "dmg": "Starfix.dmg",
+    "dmg": stem + ".dmg",
 }
 notes_file = root / ".changelog.json.tmp"
 notes_file.write_bytes(Path(changelog).read_bytes())
@@ -419,10 +421,10 @@ page = f"""<!DOCTYPE html>
 <body>
 <main>
   <h1>Starfix</h1>
-  <p class="meta">版本 {html.escape(build)}，打包于 {html.escape(shown(built_at))}，记号 {html.escape(commit)}。</p>
-  <p><a class="button" href="Starfix.zip">下载压缩包</a><a class="button" href="Starfix.dmg">下载安装盘</a></p>
+  <p class="meta">版本 {version}（{build}），打包于 {html.escape(shown(built_at))}，记号 {html.escape(commit)}。</p>
+  <p><a class="button" href="{stem}.zip">下载压缩包</a><a class="button" href="{stem}.dmg">下载安装盘</a></p>
   <h2>第一次打开</h2>
-  <p>打开安装盘，双击「安装 Starfix.pkg」，跟着安装器操作。如系统提示无法验证开发者，请确认安装盘来源，再到「系统设置 → 隐私与安全性」点「仍要打开」。详细步骤见盘里的「先看我.txt」。</p>
+  <p>打开安装盘，双击「{installer}」，跟着安装器操作。如系统提示无法验证开发者，请确认安装盘来源，再到「系统设置 → 隐私与安全性」点「仍要打开」。详细步骤见盘里的「先看我.txt」。</p>
   <h2>以后更新</h2>
   <p>装过一次以后，Starfix 自己会提示有新版本。你也可以随时从菜单「Starfix」里点「检查更新」。</p>
 </main>

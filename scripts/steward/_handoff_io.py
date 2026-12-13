@@ -142,9 +142,11 @@ def _threshold_decision(row, table, *, vendor=None, model=None, window=None):
     return DEFAULT_THRESHOLD['percent'], DEFAULT_THRESHOLD['tokens'], source, vendor, False
 
 
-def resolve_threshold(row, table, *, vendor=None, model=None, window=None):
-    pct, tokens, _source, _vendor, _catalog = _threshold_decision(
+def resolve_threshold(row, table, *, vendor=None, model=None, window=None, window_unknown=False):
+    pct, tokens, source, resolved, _catalog = _threshold_decision(
         row, table, vendor=vendor, model=model, window=window)
+    if window_unknown and resolved == 'claude' and source == 'vendor_default':
+        return {}
     return {k: v for k, v in (('percent', pct), ('tokens', tokens)) if v is not None}
 
 
@@ -223,7 +225,7 @@ def session_id_of(vendor, path, row, extra=()):
     return sid if isinstance(sid, str) and sid else Path(path).stem
 
 
-def read_usage(vendor, path, *, session=None, model=None, member=None):
+def read_usage(vendor, path, *, session=None, model=None, member=None, row=None, argv=None):
     """Read provider input for this request. Preserve a measured window even without usage."""
     transport = agents.transport_vendor(vendor)
     try:
@@ -255,7 +257,14 @@ def read_usage(vendor, path, *, session=None, model=None, member=None):
             used = estimate['used']
         elif window is None and model is None:
             return None
-    if window is None:
+    if transport == 'claude':
+        confirmed = agents.claude_window(model, row=row, argv=argv)
+        if confirmed == 1_000_000 and window and window != confirmed:
+            return dict(used=used, measured_tokens=measured, window=None, percent=None, estimated=True,
+                        vendor=vendor, model=model, window_conflict=True)
+        window = window or confirmed
+        estimated = estimated or window is None
+    elif window is None:
         if transport == 'opencode':
             window = opencode_catalog.context_limit(model, provider=sample.get('provider'))
         else:

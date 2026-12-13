@@ -20,6 +20,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import zipfile
+import zlib
 from datetime import datetime, timezone
 from pathlib import Path
 from xml.parsers.expat import ExpatError
@@ -617,7 +619,7 @@ def _lock_before(handle, until):
             time.sleep(0.05)
 
 
-def append_peer_log(root, *, direction, peer_id, alias, fingerprint, request_id, code, preview, until=None):
+def append_peer_log(root, *, direction, peer_id, alias, fingerprint, request_id, code, preview, until=None, app_version=None):
     """One truncated correspondence row. Tokens, keys and the rest of the body stay out.
 
     With until, the lock is waited for only until that deadline and TimeoutError leaves the row out."""
@@ -632,6 +634,8 @@ def append_peer_log(root, *, direction, peer_id, alias, fingerprint, request_id,
         "preview": str(preview or "")[:80],
         "chat": True,  # This build keeps the sentence in a conversation record; only 1407 rows are imported.
     }
+    if direction == "push" and public_version(app_version):
+        row["app_version"] = app_version
     directory = Path(root) / "peers"
     directory.mkdir(parents=True, exist_ok=True)
     os.chmod(directory, 0o700)
@@ -656,22 +660,30 @@ def append_peer_log(root, *, direction, peer_id, alias, fingerprint, request_id,
             pass  # A failed trim leaves the appended log as it was.
 
 
-def installed_build():
-    """This Mac's Starfix build when the board runs from inside the App bundle; None when it cannot tell."""
+def public_version(value):
+    return value if isinstance(value, str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value) else None
+
+
+def installed_release():
+    """只在程序包内读取本机版本和构建号。"""
     scripts = Path(os.environ.get("FLEET_SCRIPTS_DIR") or Path(__file__).resolve().parents[1]).resolve()
     contents = scripts.parent.parent
     if scripts.parent.name != "Resources" or contents.name != "Contents":
-        return None
+        return None, None
     try:
         with open(contents / "Info.plist", "rb") as handle:
             value = plistlib.load(handle)
     except (OSError, ValueError, ExpatError):
-        return None
+        return None, None
     text = value.get("CFBundleVersion") if isinstance(value, dict) else None
     text = text.strip() if isinstance(text, str) else ""
     if not (text.isascii() and text.isdigit()) or not 0 < int(text) <= BUILD_LIMIT:
-        return None
-    return int(text)
+        return None, None
+    return int(text), public_version(value.get("CFBundleShortVersionString"))
+
+
+def installed_build():
+    return installed_release()[0]
 
 
 def push_inbox_id(fingerprint):
@@ -761,37 +773,57 @@ def _sweep_packages(root, request_id, answer):
                     _clean_packages(fd, keep=keep, finished=finished)
 
 
-def _verified_package(fd, filename, sha256):
-    """Verify the named package and restrict the mode on the verified file."""
+def _package_version(package, build):
+    # 只读校验过的包里的一小份清单，不解压文件。旧包缺字段仍按构建号显示。
+    try:
+        with zipfile.ZipFile(package) as archive:
+            entry = archive.getinfo("Fleet.app/Contents/Info.plist")
+            if not 0 < entry.file_size <= LOCAL_JSON_BYTES:
+                return None
+            with archive.open(entry) as stream:
+                info = plistlib.loads(stream.read(LOCAL_JSON_BYTES + 1))
+            if isinstance(info, dict) and info.get("CFBundleVersion") == str(build):
+                return public_version(info.get("CFBundleShortVersionString"))
+    except (KeyError, ValueError, OSError, RuntimeError, ExpatError, zipfile.BadZipFile, zlib.error):
+        pass
+    return None
+
+
+def _verified_package(fd, filename, order):
+    sha256 = order["sha256"]
     if not isinstance(sha256, str) or not PUSH_DIGEST.fullmatch(sha256):
-        return False
+        return None
     try:
         before = os.stat(filename, dir_fd=fd, follow_symlinks=False)
         if not stat.S_ISREG(before.st_mode) or not 0 < before.st_size <= PUSH_MAX_BYTES:
-            return False
+            return None
         flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
         with os.fdopen(os.open(filename, flags, dir_fd=fd), "rb") as package:
             package_fd = package.fileno()
             opened = os.fstat(package_fd)
             if (before.st_dev, before.st_ino) != (opened.st_dev, opened.st_ino):
-                return False
+                return None
             digest = hashlib.sha256()
             remaining = before.st_size
             while remaining:
                 block = package.read(min(remaining, 1024 * 1024))
                 if not block:
-                    return False
+                    return None
                 digest.update(block)
                 remaining -= len(block)
             after = os.stat(filename, dir_fd=fd, follow_symlinks=False)
             expected = before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns
             actual = after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns
             if actual != expected or digest.hexdigest() != sha256:
-                return False
+                return None
             os.fchmod(package_fd, 0o600)
-            return True
+            result = {"build": order["build"], "sha256": sha256}
+            version = _package_version(package, order["build"])
+            if version:
+                result["version"] = version
+            return result
     except OSError:
-        return False
+        return None
 
 
 def push_order(text):
@@ -1019,7 +1051,8 @@ def _push_gate(root, state, row, fingerprint, alias, request_id, token, order):
     filename = request_id + ".zip"
     try:
         with push_inbox(root, name) as (directory, fd):
-            if order["file"] != filename or not _verified_package(fd, filename, order["sha256"]):
+            package = _verified_package(fd, filename, order) if order["file"] == filename else None
+            if package is None:
                 _remove_package(fd, filename)
                 return _push_failed("bad_package", "对方没有收到可核验的安装包")
             local = installed_build()
@@ -1029,7 +1062,7 @@ def _push_gate(root, state, row, fingerprint, alias, request_id, token, order):
             _clean_packages(fd, replace=True, keep=filename)
             request = {
                 "request_id": request_id, "alias": row.get("alias") or alias, "fingerprint": fingerprint,
-                "path": str(directory / filename), "sha256": order["sha256"], "build": order["build"],
+                "path": str(directory / filename), **package,
                 "requested_at": _stamp(),
             }
             atomic_write(Path(root) / PUSH_REQUEST, json.dumps(request, ensure_ascii=False).encode("utf-8"))

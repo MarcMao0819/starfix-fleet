@@ -93,11 +93,30 @@ test('handoff shows the steward readback only for eligible members with a known 
   const settings = { can: { handoff: true } };
   for (const [handoffStatus, copy] of [
     ['watching', '在盯'], ['unwatched', '没在盯'], ['stopped', '交接管家没在跑'],
+    ['window_unknown', '上下文窗口不明'],
     [undefined, undefined],
   ]) {
     assert.equal(switches.controls({ settings, handoffStatus }).handoff.status, copy);
   }
   assert.equal(switches.controls({ handoffStatus: 'watching' }).handoff.status, undefined);
+  const conflict = switches.controls({ settings, handoffStatus: 'window_unknown', handoffMeter: { window_conflict: true } });
+  assert.equal(conflict.handoff.status, '窗口上限冲突，已暂停通知');
+  assert.equal(conflict.line.note, conflict.handoff.status);
+});
+
+test('英文界面分别显示窗口不明和窗口冲突，交接线说明与状态一致', () => {
+  for (const [conflict, text] of [
+    [false, 'Context window unknown'],
+    [true, 'Context limits disagree. Handoff notices paused.'],
+  ]) {
+    const controls = switches.controls({
+      vendor: 'claude', settings: { can: { handoff: true } }, autoHandoff: true,
+      handoffStatus: 'window_unknown', handoffMeter: { window_unknown: true, window_conflict: conflict },
+      lang: 'en',
+    });
+    assert.equal(controls.handoff.status, text);
+    assert.equal(controls.line.note, text);
+  }
 });
 
 test('watching line names whichever threshold arrives first', () => {

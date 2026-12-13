@@ -14,6 +14,7 @@ import shutil
 import sqlite3
 import tempfile
 import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -104,7 +105,9 @@ def snapshot(path):
     path = Path(path)
     if not path.is_file():
         raise FileNotFoundError(path)
-    for _ in range(3):
+    for delay in (0, 0.03, 0.09):
+        if delay:
+            time.sleep(delay)
         with tempfile.TemporaryDirectory(prefix="agy-read-") as directory:
             dest = Path(directory) / path.name
             try:

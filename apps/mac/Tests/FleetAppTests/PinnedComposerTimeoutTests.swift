@@ -119,11 +119,6 @@ struct PinnedComposerTimeoutTests {
     }
 
     private func waitForMainActor(_ condition: @MainActor () -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(10)
-        while !condition(), clock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        #expect(condition())
+        try #require(try await AppTestWait.until(condition))
     }
 }

@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import FleetCore
 import Foundation
 import Testing
@@ -465,5 +466,253 @@ struct SettingsWindowSnapshotTests {
                 withExtendedLifetime(settings) {}
             }
         }
+    }
+}
+
+extension SettingsWindowSnapshotTests {
+    private func allowanceClient(_ fixture: Fixture) -> APIAllowanceClient {
+        let repo = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+        return APIAllowanceClient(home: fixture.settingsHome.path, fleet: fixture.longFleetHome,
+                                  scripts: repo.appendingPathComponent("scripts"))
+    }
+
+    private func allowanceDates() -> (start: String, reset: String) {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Singapore")
+        formatter.dateFormat = "yyyy/MM/dd"
+        return (formatter.string(from: Date().addingTimeInterval(-86400)),
+                formatter.string(from: Date().addingTimeInterval(14 * 86400)))
+    }
+
+    @Test("本档已写入但刷新忙时只补读一次，不重放写入")
+    func apiRefreshAfterWrite() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let scripts = fixture.root.appendingPathComponent("scripts")
+        let usage = scripts.appendingPathComponent("usage")
+        try FileManager.default.createDirectory(at: usage, withIntermediateDirectories: true)
+        let helper = usage.appendingPathComponent("api_settings.py")
+        try """
+        import json, pathlib, sys
+        action = sys.argv[1]
+        sys.stdin.buffer.read()
+        with pathlib.Path(__file__).with_name("actions").open("a") as stream:
+            print(action, file=stream)
+        print(json.dumps({"profiles": {}} if action == "status" else {"applied": True, "refresh_error": "busy"}))
+        """.write(to: helper, atomically: true, encoding: .utf8)
+        let client = APIAllowanceClient(home: fixture.settingsHome.path, fleet: fixture.longFleetHome, scripts: scripts)
+        let service = APIAllowanceService(client: client)
+        defer { service.shutdown() }
+        let result = await service.request(.put, profile: "openai-api", payload: Data(String(UInt64.random(in: 1...UInt64.max)).utf8))
+        try #require(result == nil)
+        let ready = try await AppTestWait.until(timeout: .seconds(6)) { service.snapshot?.profiles != nil }
+        try #require(ready)
+        let log = try String(contentsOf: usage.appendingPathComponent("actions"), encoding: .utf8)
+        #expect(log.split(separator: "\n") == ["put", "status"])
+    }
+
+    @Test("转发端口被占和配置无效分别提示，释放测试端口后恢复派单")
+    func apiGatewayReadiness() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let listener = try ManifestServer(responses: [])
+        defer { listener.stop() }
+        let config = fixture.settingsHome.appendingPathComponent(".config/starfix")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let helper = fixture.root.appendingPathComponent("fleet-kick.py")
+        try Data().write(to: helper)
+        let data: [String: Any] = ["secretary": "role", "fleet_kick": helper.path, "port": listener.port]
+        try JSONSerialization.data(withJSONObject: data).write(to: config.appendingPathComponent("api-allowance.json"))
+        let service = APIAllowanceService(client: allowanceClient(fixture))
+        defer { service.shutdown() }
+        let settings = SettingsController(language: "zh", preferences: DisplayPreferences(fixture.defaults),
+                                          settingsHome: fixture.settingsHome.path, motion: .fixed(reduceMotion: true))
+        settings.selectCategory(.apiAllowance, animated: false)
+        settings.apiPage.connect(service)
+        let profile = "openai-api"
+        let key = Data(String(UInt64.random(in: 1...UInt64.max)).utf8)
+        let stored = await service.request(.put, profile: profile, payload: key)
+        try #require(stored == nil)
+        let dates = allowanceDates()
+        let fields = ["start": dates.start.replacingOccurrences(of: "/", with: "-"),
+                      "reset": dates.reset.replacingOccurrences(of: "/", with: "-"), "limit_usd": "200"]
+        let result = await service.request(.enable, profile: profile, payload: try JSONEncoder().encode(fields))
+        try #require(result == nil)
+        let occupied = try await AppTestWait.until { service.gateway == .portBusy }
+        try #require(occupied)
+        #expect(settings.apiPage.gateway.stringValue == "端口被别的程序占了")
+        #expect(service.snapshot?.profiles?[profile]?.stopped == true)
+        #expect(listener.requests().isEmpty)
+        listener.stop()
+        let recovered = try await AppTestWait.until { service.gateway == .running }
+        try #require(recovered)
+        #expect(service.snapshot?.profiles?[profile]?.stopped == false)
+        let original = try #require(service.process)
+        do {
+            let fd = open(config.path, O_RDONLY | O_DIRECTORY)
+            try #require(fd >= 0)
+            defer { close(fd) }
+            try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
+            let refresh = await service.request(.status)
+            #expect(refresh == "busy")
+            #expect(service.process === original && original.isRunning)
+            #expect(service.gateway == .running)
+            #expect(service.snapshot?.profiles?[profile]?.limit_usd == "200")
+            #expect(settings.apiPage.gateway.stringValue.contains("稍后重查"))
+            let file = config.appendingPathComponent("api-allowance.json")
+            var options = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+            var seat = try #require(options[profile] as? [String: Any])
+            seat["limit_usd"] = "210"
+            options[profile] = seat
+            try JSONSerialization.data(withJSONObject: options).write(to: file, options: .atomic)
+        }
+        let reread = try await AppTestWait.until(timeout: .seconds(6)) {
+            service.snapshot?.profiles?[profile]?.limit_usd == "210"
+        }
+        try #require(reread)
+        #expect(service.process === original && original.isRunning)
+        #expect(!settings.apiPage.gateway.stringValue.contains("稍后重查"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o400],
+                                               ofItemAtPath: config.appendingPathComponent(profile + ".key").path)
+        let child = try #require(service.process)
+        child.terminate()
+        let invalid = try await AppTestWait.until { service.gateway == .invalidConfiguration }
+        try #require(invalid)
+        #expect(settings.apiPage.gateway.stringValue == "配置无效")
+        #expect(service.snapshot?.profiles?[profile]?.stopped == true)
+        let cleared = await service.request(.clear, profile: profile)
+        try #require(cleared == nil)
+        #expect(service.gateway == .off)
+    }
+
+    @Test("API 额度原生窗口、私有管道、账本、转发重拉和离屏截图")
+    func apiAllowanceLifecycle() async throws {
+        let fixture = try makeFixture()
+        defer { fixture.cleanup() }
+        let config = fixture.settingsHome.appendingPathComponent(".config/starfix")
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let helper = fixture.root.appendingPathComponent("fleet-kick.py")
+        try Data().write(to: helper)
+        let draft: [String: Any] = [
+            "secretary": "role", "fleet_kick": helper.path,
+            "gemini-api": ["limit_usd": "180", "opening_usd": "31.50", "start": "", "reset": "", "valid_until": ""],
+            "openai-api": ["limit_usd": "100", "opening_usd": "0"]
+        ]
+        let file = config.appendingPathComponent("api-allowance.json")
+        try JSONSerialization.data(withJSONObject: draft).write(to: file)
+        let service = APIAllowanceService(client: allowanceClient(fixture))
+        defer { service.shutdown() }
+        let settings = SettingsController(language: "zh", preferences: DisplayPreferences(fixture.defaults),
+                                          settingsHome: fixture.settingsHome.path, motion: .fixed(reduceMotion: true))
+        let window = settings.window
+        let content = try #require(window.contentView)
+        settings.selectCategory(.apiAllowance, animated: false)
+        settings.apiPage.connect(service)
+        let loadError = await service.request(.status)
+        try #require(loadError == nil)
+        let rows = settings.apiPage.rows
+        #expect(rows.map(\.id) == ["gemini-api", "openai-api", "claude-api-1", "claude-api-2"])
+        let row = try #require(rows.first)
+        #expect(row.limit.stringValue == "180")
+        #expect(row.opening.stringValue == "31.50")
+        #expect(row.start.stringValue.isEmpty)
+        #expect(service.gateway == .off)
+        _ = try findButton(content, title: "登录 Ultra")
+        let value = String(UInt64.random(in: 1...UInt64.max))
+        row.secret.stringValue = value
+        row.storeKey()
+        #expect(row.secret.stringValue.isEmpty)
+        let stored = try await AppTestWait.until { service.snapshot?.profiles?[row.id]?.key == "ready" }
+        try #require(stored)
+        let fileBytes = try Data(contentsOf: file)
+        #expect(fileBytes.range(of: Data(value.utf8)) == nil)
+        let dates = allowanceDates()
+        row.start.stringValue = dates.start
+        row.reset.stringValue = dates.reset
+        row.enablePeriod()
+        #expect(rows.allSatisfy { row.takeover.stringValue.contains($0.name) })
+        #expect(row.takeover.stringValue.contains("手动管理"))
+        #expect(service.gateway == .off)
+        try capture("04-接管前四档状态", NSSize(width: 820, height: 960), .aqua)
+        row.cancelTakeover()
+        #expect(service.snapshot?.profiles?[row.id]?.manual == true)
+        row.enablePeriod()
+        row.confirmTakeover()
+        let started = try await AppTestWait.until { service.gateway == .running }
+        try #require(started)
+        #expect(service.snapshot?.profiles?[row.id]?.manual == false)
+        #expect(service.snapshot?.profiles?[rows[1].id]?.manual == true)
+        #expect(service.snapshot?.profiles?[row.id]?.remaining == "148.50")
+        #expect(service.snapshot?.profiles?[row.id]?.stopped == false)
+        #expect(row.valid.stringValue == row.reset.stringValue)
+        #expect(!row.opening.isEnabled && !row.reset.isEnabled && !row.start.isEnabled)
+        let first = try #require(service.process)
+        #expect(first.standardError as? FileHandle === FileHandle.nullDevice)
+        #expect(first.arguments?.contains(value) == false)
+        #expect(first.environment?.values.contains(value) == false)
+        first.terminate()
+        let restarted = try await AppTestWait.until {
+            service.gateway == .running && service.process !== first && service.process?.isRunning == true
+        }
+        try #require(restarted)
+
+        func capture(_ name: String, _ size: NSSize, _ theme: NSAppearance.Name) throws {
+            window.setContentSize(size)
+            settings.syncResponsiveLayout(animated: false)
+            try layout(window, appearance: theme)
+            scrollToTop(in: content)
+            let png = try renderOffscreen(window, appearance: theme)
+            try assertLayoutIntegrity(window, context: name)
+            if let path = ProcessInfo.processInfo.environment["STARFIX_API_SETTINGS_SHOTS"], !path.isEmpty {
+                try png.write(to: URL(fileURLWithPath: path).appendingPathComponent(name + ".png"))
+            }
+        }
+        try capture("01-额度与转发", NSSize(width: 820, height: 780), .aqua)
+        let draftRow = rows[1]
+        draftRow.onToggle?()
+        draftRow.secret.stringValue = value
+        try capture("02-录入钥匙", NSSize(width: 760, height: 760), .darkAqua)
+        settings.selectCategory(.general, animated: false)
+        #expect(draftRow.secret.stringValue.isEmpty)
+        row.onToggle?()
+        settings.selectCategory(.apiAllowance, animated: false)
+        try capture("03-窄窗", NSSize(width: 390, height: 810), .aqua)
+        settings.updateLanguage("en")
+        try layout(window, appearance: .aqua)
+        try assertLayoutIntegrity(window, context: "英文窄窗")
+        let second = try #require(service.process)
+        await Task.yield()
+        let ready = try await AppTestWait.until { !service.busy }
+        try #require(ready)
+        row.disablePeriod()
+        let stopped = try await AppTestWait.until { service.gateway == .off && !second.isRunning }
+        try #require(stopped)
+        #expect(row.opening.isEnabled && row.reset.isEnabled && row.start.isEnabled)
+        #expect(service.snapshot?.profiles?[row.id]?.stopped == true)
+        #expect(service.snapshot?.profiles?[row.id]?.remaining == "148.50")
+        settings.updateLanguage("zh")
+        for (amount, message) in [("25.50", "超额 6.00 美元"), ("31.50", "剩余 $0.00")] {
+            let payload = try JSONSerialization.data(withJSONObject: ["limit_usd": amount])
+            let result = await service.request(.save, profile: row.id, payload: payload)
+            try #require(result == nil)
+            #expect(row.balance.stringValue.contains(message))
+            #expect(service.snapshot?.profiles?[row.id]?.stopped == true)
+            if amount == "25.50" {
+                try capture("05-超额停派", NSSize(width: 820, height: 780), .aqua)
+            }
+        }
+        let journal = fixture.longFleetHome.appendingPathComponent("api-ledger/\(row.id).jsonl")
+        let copy = try Data(contentsOf: journal)
+        try FileManager.default.removeItem(at: journal)
+        let refreshed = await service.request(.status)
+        try #require(refreshed == nil)
+        #expect(row.balance.stringValue.contains("找回本期账本并核账"))
+        #expect(service.snapshot?.profiles?[row.id]?.recovery == true)
+        try capture("06-找回账本", NSSize(width: 820, height: 780), .aqua)
+        try copy.write(to: journal)
+        let cleared = await service.request(.clear, profile: row.id)
+        #expect(cleared == nil)
+        #expect(!FileManager.default.fileExists(atPath: config.appendingPathComponent(row.id + ".key").path))
     }
 }

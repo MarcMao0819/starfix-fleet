@@ -47,6 +47,16 @@ def _iter_rollout_entries(root):
             continue
 
 
+def rollout_header(path, sid):
+    """Read only the session header and require it to name the expected rollout."""
+    if path.is_symlink() or not path.is_file():
+        return None
+    with path.open("rb") as handle:
+        row = json.loads(handle.readline(262144))
+    meta = row.get("payload") if isinstance(row, dict) and row.get("type") == "session_meta" else None
+    return row if isinstance(meta, dict) and meta.get("id") == sid else None
+
+
 def possible_rollouts(root, cwd, started):
     """Only new interactive session headers in this workspace, never a recently edited old file."""
     for entry in _iter_rollout_entries(root):
@@ -60,13 +70,10 @@ def possible_rollouts(root, cwd, started):
             if stat.st_mtime < started or getattr(stat, "st_birthtime", started) < started:
                 continue
             path = Path(entry.path)
-            if not path.is_file():
+            row = rollout_header(path, match[1])
+            if not row:
                 continue
-            with path.open("rb") as handle:
-                row = json.loads(handle.readline(262144))
-            meta = row.get("payload") if isinstance(row, dict) and row.get("type") == "session_meta" else None
-            if not isinstance(meta, dict) or meta.get("id") != match[1]:
-                continue
+            meta = row["payload"]
             source = meta.get("source")
             if source not in ("cli", "codex_tui") and not (
                     source is None and meta.get("originator") == "codex_cli_rs"):

@@ -160,6 +160,21 @@ class AgyReadTests(unittest.TestCase):
         summaries(self.summary, "CASCADE_RUN_STATUS_RUNNING", idle=1)
         self.names = {path.name for path in self.conversations.iterdir()}
 
+    def test_snapshot_backs_off_until_copy_is_stable(self):
+        copy = agy_reader._copy_snapshot
+        attempts = iter((False, False, True))
+
+        def changing(path, dest):
+            return next(attempts) and copy(path, dest)
+
+        with patch.object(agy_reader, "_copy_snapshot", changing), patch("time.sleep") as sleep:
+            with agy_reader.snapshot(self.db) as db:
+                self.assertEqual(db.execute("SELECT count(*) FROM steps").fetchone()[0], 4)
+        delays = [call.args[0] for call in sleep.call_args_list]
+        self.assertEqual(len(delays), 2)
+        self.assertTrue(0 < delays[0] < delays[1])
+        self.assertLess(sum(delays), 1)
+
     def test_page_reads_user_and_model_and_leaves_the_original_untouched(self):
         page = read_page("agy", self.db, limit=10)
         self.assertEqual([(item["role"], item["text"]) for item in page["messages"] if item["type"] == "text"],

@@ -68,7 +68,7 @@
   }
 
   function accepted(status) {
-    return ['delivered', 'pending-local', 'queued', 'queued-local', 'queued-wait', 'desktop-queued', 'desktop-delivered', 'untracked'].includes(status);
+    return ['delivered', 'pending-local', 'queued', 'queued-local', 'queued-wait', 'desktop-queued', 'desktop-delivered', 'untracked', 'answer-saved'].includes(status);
   }
 
   function deliveryNote(status, tracked = false) {
@@ -99,9 +99,27 @@
       case 'paste-not-verified': return '没送到，无法在对方输入框里核对完整原文';
       case 'message-too-large': return '没送到，正文超过本机终端可接收的长度，请分段发送';
       case 'unconfirmed': return '暂未确认送达，请先查看对话再重发';
+      case 'answer-saved': return '未找到直属舰长，答复仅保存在 Fleet';
       case 'answer-save-failed': return '没答上，请再试';
       default: return '发送失败';
     }
+  }
+
+  // 账里有 stage 才走四档。没有 stage 的老行仍用 deliveryNote，一字不改。
+  function stageNote(stage, evidence, queue, canWithdraw = true) {
+    const word = { queued: '排队', written: '已写入', delivered: '已送达', unconfirmed: '未确认' }[stage];
+    if (!word) return '';
+    let text = word;
+    if (evidence === 'screen') text += '（读屏）';
+    if (stage === 'queued' && queue === 'deferred') {
+      text += ' 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送';
+      if (canWithdraw) text += '，也可以撤回';
+    } else if (stage === 'queued' && queue === 'cli') {
+      text += ' 已排队，对方这一步做完就看到';
+    } else if (stage === 'unconfirmed') {
+      text += '，请先查看对话再重发';
+    }
+    return text;
   }
 
   let transcriptRetries;
@@ -240,16 +258,21 @@
     const latest = new Map();
 
     function snapshot() {
+      const last = latest.get(key);
+      // 旧话只能回到成员草稿时，保留在途号用于结算，输入框只展示草稿的拒发原因。
+      const status = last?.draftNotice ? '' : noteStatus;
       return {
         mode,
         key,
         name,
         generation,
         after,
-        noteStatus,
-        noteId: latest.get(key)?.id || '',
-        noteText: latest.get(key)?.text || '',
-        note: noteStatus ? deliveryNote(noteStatus) : '',
+        noteStatus: status,
+        noteId: last?.draftNotice ? '' : last?.id || '',
+        noteText: last?.draftNotice ? '' : last?.text || '',
+        feedReceipt: last?.draftNotice ? undefined : last?.feedReceipt,
+        roomNotice: last?.roomNotice || last?.draftNotice || '',
+        note: status ? deliveryNote(status) : '',
         banner,
         rawReason,
         hasMessages: hasMessages || Boolean(key && root?.Fleet?.state.board?.chat?.some(row =>
@@ -261,6 +284,7 @@
 
     function open(nextKey, nextName) {
       if (!nextKey) return snapshot();
+      if (key !== String(nextKey)) leaveRoom();
       mode = 'member';
       key = String(nextKey);
       name = nextName || key;
@@ -274,6 +298,7 @@
     }
 
     function board() {
+      leaveRoom();
       mode = 'board';
       key = '';
       name = '';
@@ -353,38 +378,86 @@
       return { type: 'say', id, text: body, to: recipient };
     }
 
+    // 浮窗提示与直投共用每人的最后一次操作，气泡和待结算投递仍按各自编号更新。
+    function startRoom(recipient, id, roomNotice = '') {
+      // null 表示仍在等原生回执。离开页面只清已结算的提示。
+      latest.set(recipient, {id, status: '', roomNotice: id ? null : roomNotice});
+      if (key === recipient) noteStatus = '';
+    }
+
+    function finishRoom(recipient, id, message) {
+      const current = latest.get(recipient);
+      if (!id || current?.id !== id || current.roomNotice !== null) return false;
+      current.roomNotice = message;
+      return true;
+    }
+
+    function leaveRoom() {
+      const last = latest.get(key);
+      if (last?.roomNotice !== null && last?.status !== 'sending') dismissRoom(key);
+    }
+
+    function recoveredRoom(recipient, message) {
+      const last = latest.get(recipient);
+      if (last?.roomNotice || last?.draftNotice) return;
+      if (last?.status === 'sending' || last?.roomNotice === null) last.draftNotice = message;
+      else startRoom(recipient, '', message);
+    }
+
+    function dismissRoom(recipient) {
+      const last = latest.get(recipient);
+      if (last?.roomNotice === undefined && !last?.draftNotice) return false;
+      latest.set(recipient, {id: '', status: ''});
+      if (key === recipient) noteStatus = '';
+      return true;
+    }
+
     function result(id, status) {
       const sent = pending.get(id);
       if (!sent) return { matched: false, restore: '', note: '', status: status || '' };
       const known = ['desktop-readonly', 'desktop-delivered', 'desktop-queued', 'desktop-failed', 'delivered', 'pending-local', 'queued', 'queued-local', 'queued-wait', 'untracked', 'session-gone', 'session-mismatch', 'cursor-turn', 'target-state-unknown', 'target-interactive', 'busy', 'draft-present', 'slash-rejected', 'folded-draft', 'paste-not-verified',
-        'message-too-large', 'unconfirmed', 'queue-failed', 'answer-save-failed', 'failed'].includes(status) ? status : 'failed';
+        'message-too-large', 'unconfirmed', 'queue-failed', 'answer-saved', 'answer-save-failed', 'failed'].includes(status) ? status : 'failed';
       pending.delete(id);
-      if (latest.get(sent.key)?.id === id) {
-        latest.set(sent.key, { id, status: known, text: sent.text });
+      const last = latest.get(sent.key);
+      if (last?.id === id) {
+        latest.set(sent.key, { ...last, status: known, text: sent.text });
         if (sent.key === key) noteStatus = known;
       }
       const restore = accepted(known) ? '' : sent.text;
       return { matched: true, key: sent.key, origin: sent.origin, text: sent.text, draft: sent.draft, restore, note: deliveryNote(known), status: known };
     }
 
-    // 排队的那句撤回来了：这位成员名下的提示从「已排队」换成「已撤回」。
-    function recalled(id) {
+    // 回执跟着各成员最近一次发送走。切换成员时保留，新发一句由 trackSend 整条替换。
+    function receiveReceipt(item) {
+      const { deliveryId, recipientKey, deliveryStatus: status } = item;
+      let repaint = false;
       for (const [member, last] of latest) {
-        if (last.id !== id) continue;
-        last.status = 'recalled';
-        if (member === key) noteStatus = 'recalled';
+        // 聊天室由房间回执结算，同号事件不能把退稿原因换成普通投递状态。
+        if (last.roomNotice !== undefined || last.id !== deliveryId || (recipientKey && recipientKey !== member)) continue;
+        if (recipientKey && status !== 'recalled' && status !== 'failed') last.feedReceipt = item;
+        else delete last.feedReceipt;
+        if (status === 'delivered') {
+          if (last.status === 'desktop-queued') last.status = 'desktop-delivered';
+          else if (['pending-local', 'queued', 'queued-local', 'queued-wait', 'recalled', 'unconfirmed'].includes(last.status)) {
+            last.status = 'delivered';
+          }
+        } else if (status === 'failed') last.status = 'queue-failed';
+        else if (status === 'unconfirmed' || status === 'recalled') last.status = status;
+        if (member === key) {
+          noteStatus = last.status;
+          repaint = true;
+        }
       }
+      return repaint;
+    }
+
+    function recalled(id) {
+      receiveReceipt({ deliveryId: id, deliveryStatus: 'recalled' });
     }
 
     // 对方收走以后，输入框上的「已排队」和「马上插话」换成送达。
     function taken(id) {
-      for (const [member, last] of latest) {
-        if (last.id !== id) continue;
-        if (last.status === 'queued' || last.status === 'queued-local' || last.status === 'queued-wait' || last.status === 'recalled') last.status = 'delivered';
-        else if (last.status === 'desktop-queued') last.status = 'desktop-delivered';
-        else continue;
-        if (member === key) noteStatus = last.status;
-      }
+      receiveReceipt({ deliveryId: id, deliveryStatus: 'delivered' });
     }
 
     function retain(keys, release) {
@@ -404,7 +477,8 @@
     }
 
     return {
-      snapshot, open, board, initialUrl, pollUrl, beforeUrl, accept, fail, compose, trackSend, result, recalled, taken, retain, viewTerminal,
+      startRoom, finishRoom, dismissRoom, recoveredRoom,
+      snapshot, open, board, initialUrl, pollUrl, beforeUrl, accept, fail, compose, trackSend, result, receiveReceipt, recalled, taken, retain, viewTerminal,
     };
   }
 
@@ -565,7 +639,7 @@
     confirmCloud, stripPastedContent, isHandoffMessage, resolveCurrentTask, dispatchResend,
     canResendUntracked: item => Boolean(transcriptRetries && mayResend(item) && !transcriptRetries.used(item)),
     resendUntracked: item => item.deliveryStatus === 'untracked' && transcriptRetries?.run(item),
-    REASONS, needsKeypress, accepted, createQueueActions, createRetryActions, deliveryNote, reasonText, transcriptUrl, clickTarget, createSession, contextText,
+    REASONS, needsKeypress, accepted, createQueueActions, createRetryActions, deliveryNote, stageNote, reasonText, transcriptUrl, clickTarget, createSession, contextText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.MemberChat = api;

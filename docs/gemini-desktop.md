@@ -46,4 +46,22 @@ FLEET_HOME="$FLEET_DIR" python3 scripts/fleet-member.py set gem --cwd "$NEW_WORK
 - **撤回**：任务仍在 `inbox/` 未被认领时，把纸飞机拖回输入框或运行 `fleet-member.py recall <投递号>` 可原样撤回原文；已被 `wait_for_task` 认领后不再撤回。
 - **长轮询心跳与租约回收**：`wait_for_task` 默认最长等待 20 秒，空载超时返回 `idle_retry` 心跳避免客户端超时报错；`report_progress` 会续期任务锁定租约，超时未续期的任务自动退回 `inbox/`；`complete_task` 将结果与交付文件落入 `done/` 或 `failed/` 并同步至成员对话页。
 
+## 从终端发话
+
+如果成员绑定了 `gemini_chat_title` 走后台 AX 投递，在 tmux、iTerm 等终端里直接发话时，系统辅助功能权限按启动进程归属判定，终端进程通常拿不到 Starfix 的辅助功能权限。直接用正经入口发话即可：
+
+```sh
+FLEET_HOME="$FLEET_DIR" python3 scripts/send-desktop.py gemini "$SESSION_ID" "要发的话" "$REQUEST_ID"
+```
+
+- **权限错自动入队、看板代投**：当非 Starfix 自身（终端、tmux 等）调用 `gemini_desktop.send()` 且后台投递返回「没有辅助功能权限」时，不再直接报失败，而是以本次 `<投递号>` 写入该会话的 AX 队列并交由 Starfix 起的看板进程每 30 秒排空队列时代投。投递号须满足统一安全编号格式（首字符为字母或数字，仅含字母、数字、`.`、`_`、`-`，1 至 80 字符，发与查保持同一规范，不自动去空格）。Starfix 客户端（仅当客户端环境标记与本次投递号完全匹配时）与看板自己起的发话路径行为不变；对话标题不匹配、输入框里有未发送文字等其他错误仍照旧报错。
+- **发送命令输出**：入队时发送命令本身只打印一行 `QUEUED`（直达时打印 `DELIVERED`，已送达同号同文重交打印 `ALREADY_DELIVERED`）。
+- **只读查回执**：发送后可随时把 `--receipt` 放在命令最前面（不占正文位置）查询该投递号的当前阶段（只读现有队列和回执，不新建存储，也不触发投递或写文件）：
+
+```sh
+FLEET_HOME="$FLEET_DIR" python3 scripts/send-desktop.py --receipt gemini "$SESSION_ID" "$REQUEST_ID"
+```
+
+- **查询命令输出**：查询命令才打印带附注的一行状态——排队等看板代投时打印 `QUEUED 已排队：等看板代投`（若看板探测到忙、窗口隐藏、桌面版未运行或找不到输入框，附注会同步更新为对应原因），已送到会话打印 `DELIVERED 已送到会话`（走本地 MCP 队列时，曾被会话认领即算已送到会话，若租约回收待重领则在附注中另外说明），若代投失败、超时或待领任务已被清理则打印 `FAILED 失败：<原因>`，原生任务队列暂不可读时打印 `UNCONFIRMED <说明>`（不会因缺读权限判为失败）。
+
 [English](gemini-desktop.en.md)

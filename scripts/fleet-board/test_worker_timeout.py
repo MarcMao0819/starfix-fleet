@@ -35,9 +35,26 @@ class TranscriptWorkerTimeoutTests(unittest.TestCase):
         self.assertLess(elapsed, 2.5)
         self.assertIsNone(worker.proc)
         self.assertIsNotNone(sleeper.poll())
+        self.assertGreater(worker.retry_after, time.monotonic())
+        with self.assertRaisesRegex(RuntimeError, "worker unavailable"):
+            worker.ask("member=b", {"root": "/tmp", "demo": True})
+        self.assertIsNone(worker.proc)
         self.assertTrue(worker.lock.acquire(blocking=False))
         worker.lock.release()
         worker.close()
+
+    def test_exited_worker_still_starts_cooldown(self):
+        worker = server.TranscriptWorker()
+        self.addCleanup(worker.close)
+        worker.proc = subprocess.Popen(
+            [sys.executable, "-c", "import sys; sys.stdin.readline()"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        paths = {"root": "/tmp", "demo": True}
+        with self.assertRaisesRegex(RuntimeError, "worker died"):
+            worker.ask("member=a", paths)
+        self.assertGreater(worker.retry_after, time.monotonic())
+        with self.assertRaisesRegex(RuntimeError, "worker unavailable"):
+            worker.ask("member=b", paths)
 
     def test_multiline_and_large_payload_ipc_spawns_zero_threads(self):
         script = (

@@ -182,8 +182,7 @@ struct PeerHostSettingsTests {
         let env = try FleetEnv.load(["FLEET_HOME": root.path, "FLEET_SCRIPTS_DIR": root.appendingPathComponent("scripts").path, "FLEET_TMUX": "/bin/sh"])
         let view = try #require(PeerHostSettings.section(env: env, language: "en") as? PeerHostSettings.SectionView)
         let settings = try #require(view.controller)
-        let limit = Date().addingTimeInterval(10)
-        while settings.status == nil && Date() < limit { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(try await AppTestWait.until { settings.status != nil })
         #expect(settings.status?.enabled == true && settings.toggle.state == .on)
         await settings.run(.enable)
         let argv = try JSONSerialization.jsonObject(with: Data(contentsOf: root.appendingPathComponent("argv.json"))) as? [String]

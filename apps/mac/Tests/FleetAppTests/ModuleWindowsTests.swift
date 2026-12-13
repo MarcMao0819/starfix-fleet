@@ -431,10 +431,18 @@ struct ModuleWindowsTests {
         }
         defer { if tmux != nil { _ = try? isolatedTmux(["kill-server"]) } }
         try
-            #"{"a":{"name":"Alpha","backend":"tmux","role":"crew"},"b":{"name":"Beta","backend":"tmux","role":"crew"},"s":{"name":"Secretary","role":"secretary","backend":"tmux"},"cloud":{"name":"Cloud demo","role":"crew","backend":"codex-desktop","agent_session":"\#(UUID().uuidString.lowercased())","execution_location":"cloud"}}"#
+            #"""
+            {
+              "a":{"name":"Alpha","backend":"tmux","role":"crew","captain":"lead"},
+              "lead":{"name":"直属舰长","backend":"tmux","role":"captain"},
+              "b":{"name":"Beta","backend":"tmux","role":"crew"},
+              "s":{"name":"Secretary","role":"secretary","backend":"tmux"},
+              "cloud":{"name":"Cloud demo","role":"crew","backend":"codex-desktop","agent_session":"\#(UUID().uuidString.lowercased())","execution_location":"cloud"}
+            }
+            """#
             .write(to: env.fleetTable, atomically: true, encoding: .utf8)
-        // Capture the real bridge's send arguments without dialing any terminal.
-        try "printf '%s\\n' \"$@\" > \"$FLEET_HOME/sent\"\necho DELIVERED\n".write(
+        // 追加每次投递，防止后一次写入掩盖误投给提题人的那一次。
+        try "printf '%s\\n' \"$@\" >> \"$FLEET_HOME/sent\"\necho DELIVERED\n".write(
             to: root.appendingPathComponent("send-to-tmux.sh"), atomically: true, encoding: .utf8)
         let suite = "module-test-" + UUID().uuidString
         let defaults = try #require(UserDefaults(suiteName: suite))
@@ -565,7 +573,8 @@ struct ModuleWindowsTests {
             let returned = try await until { try await view.evaluateJavaScript("input.placeholder.includes('Beta') && input.value==='draft for Beta'") as? Bool == true }
             try #require(returned)
             let args = try String(contentsOf:sendLog,encoding:.utf8).components(separatedBy:"\n")
-            #expect(args.contains("a") && args.contains("关于你提的『Review batch?』（review-1）：include the log"))
+            #expect(args.contains("lead") && !args.contains("a"))
+            #expect(args.contains("关于你提的『Review batch?』（review-1）：include the log"))
             #expect(try await questions.evaluateJavaScript("!document.querySelector('[data-question=review-1]') && document.querySelectorAll('[data-question]').length===1") as? Bool == true)
             #expect(try await view.evaluateJavaScript("document.querySelector('.dock-question-open').textContent.trim()") as? String == "1 题等你定")
             let journal = try String(contentsOf:root.appendingPathComponent("matters/owner.jsonl"),encoding:.utf8)
@@ -573,6 +582,8 @@ struct ModuleWindowsTests {
             let answers = records.filter { $0["kind"] as? String == "answer" }
             #expect(answers.count == 1 && answers[0]["text"] as? String == "include the log")
             #expect(answers.first?["message"] as? String == "【负责人答】Review batch? → include the log")
+            #expect(answers.first?["asker"] as? String == "a")
+            #expect(answers.first?["targets"] as? [String: String] == ["lead": "delivered"])
             _ = try await web.evaluateJavaScript("FleetClient.openMember({key:'a',name:'Alpha'});true")
             #expect(try await view.evaluateJavaScript("input.value") as? String == "unfinished")
             try """
@@ -1106,11 +1117,7 @@ struct ModuleWindowsTests {
           </script>
         </body></html>
         """, baseURL: nil)
-        let loadDeadline = ContinuousClock.now + .seconds(8)
-        while !nav.loaded && ContinuousClock.now < loadDeadline {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        try #require(nav.loaded, "WebKit page did not finish loading within 8 s: \(nav.diagnosis)")
+        try #require(try await AppTestWait.until { nav.loaded }, "页面未加载完成：\(nav.diagnosis)")
 
         let tempFile = FileManager.default.temporaryDirectory.appendingPathComponent("ui24-\(UUID().uuidString).txt")
         try Data("hello".utf8).write(to: tempFile)
@@ -1230,11 +1237,7 @@ struct ModuleWindowsTests {
         let client = ClientWindow(env: env, moduleDefaults: defaults, moduleDisplays: { screens })
         defer { client.teardown() }
 
-        let loadedDeadline = ContinuousClock.now + .seconds(8)
-        while !client.bridge.pageLoaded && ContinuousClock.now < loadedDeadline {
-            try await Task.sleep(for: .milliseconds(40))
-        }
-        try #require(client.bridge.pageLoaded)
+        try #require(try await AppTestWait.until { client.bridge.pageLoaded })
         let web = try #require(client.bridge.webView)
 
         let sampleFile = root.appendingPathComponent("report-sample.txt")

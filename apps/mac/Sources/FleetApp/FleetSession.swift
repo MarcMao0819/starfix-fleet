@@ -20,6 +20,7 @@ final class FleetSession {
     private var client: ClientWindow?
     private var firstRun: FirstRunController?
     private var settings: SettingsController?
+    private var allowance: APIAllowanceService?
     private var itermBackground: ITermBackground?
     private var powerAwakeGuard: PowerAwakeGuard?
     private var problem: StartupAlert?
@@ -42,7 +43,7 @@ final class FleetSession {
     private let checkUpdateOnLaunch: Bool
     private let allowParallel: Bool
     @MainActor private var updates: UpdateController?
-    var availableUpdateBuild: Int? { updates?.availableBuild }
+    var availableUpdate: RemoteRelease? { updates?.availableRelease }
     var onLanguageChange: ((String) -> Void)?
 
     init(smokeOutputPath: String?, checkUpdateOnLaunch: Bool = false) {
@@ -116,7 +117,7 @@ final class FleetSession {
         if smokePath == nil && !UpdateLaunch.presentsInterface(checkOnLaunch: false, parallel: allowParallel) {
             return
         }
-        if smokePath == nil && !PreviewCapture.floatingPlaneDemo {
+        if smokePath == nil && !PreviewCapture.floatingPlaneDemo && !PreviewCapture.sendConfirmDemo {
             let background = ITermBackground(preferences: DisplayEnvironment.preferences)
             itermBackground = background
             background.start()
@@ -160,6 +161,8 @@ final class FleetSession {
         ITermPreviewConnection.shared.shutdown()
         memoryMonitor.stop()
         updates?.shutdown()
+        allowance?.shutdown()
+        allowance = nil
         moveBanner?.orderOut(nil)
         moveBanner = nil
         pill?.orderOut(nil)
@@ -209,6 +212,7 @@ final class FleetSession {
             controller.onRelaunch = { [weak self] in self?.relaunch() }
             settings = controller
         }
+        settings?.apiPage.connect(demo == nil ? allowance : nil)
         settings?.show()
     }
 
@@ -696,7 +700,20 @@ final class FleetSession {
     private func openFleet(_ env: FleetEnv, replacingReal: Bool) {
         if replacingReal {
             realEnv = env
+            allowance?.shutdown()
+            allowance = nil
+            if smokePath == nil, !env.boardDemo, !PreviewCapture.requested {
+                // 安装版只把钥匙交给包内脚本，不采用外部脚本目录覆盖。
+                let bundled = Bundle.main.resourceURL?.appendingPathComponent("scripts")
+                let scripts = Bundle.main.bundleURL.pathExtension == "app" ? bundled : env.scriptsDir
+                if let scripts {
+                    let client = APIAllowanceClient(home: HomeDirectory.current(), fleet: env.fleetHome, scripts: scripts)
+                    allowance = APIAllowanceService(client: client)
+                    allowance?.start()
+                }
+            }
         }
+        settings?.apiPage.connect(env.boardDemo || demo != nil ? nil : allowance)
         watchTable(env)
         firstRun?.window.orderOut(nil)
         teardownWindows()
@@ -1151,7 +1168,7 @@ final class FleetSession {
     }
 
     private func fail(_ problemInfo: StartupProblem) {
-        if smokePath != nil || PreviewCapture.floatingPlaneDemo {
+        if smokePath != nil || PreviewCapture.floatingPlaneDemo || PreviewCapture.sendConfirmDemo {
             fputs("\(problemInfo.diagnostics)\n", stderr)
             exit(2)
         }

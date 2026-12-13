@@ -42,8 +42,8 @@ private final class FinderDrag: NSObject, NSDraggingInfo {
 @MainActor
 @Suite(.serialized)
 struct OrbFileDropTests {
-    private func waitFor(_ predicate: () async throws -> Bool) async throws -> Bool {
-        try await FileDropTestSupport.waitFor(predicate)
+    private func waitFor(_ predicate: @MainActor () async throws -> Bool) async throws -> Bool {
+        try await AppTestWait.until(predicate)
     }
 
     private var demo: Bool {

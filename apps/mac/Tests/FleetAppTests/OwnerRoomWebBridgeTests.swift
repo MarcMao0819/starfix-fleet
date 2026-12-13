@@ -13,6 +13,8 @@ struct OwnerRoomWebBridgeTests {
             ("sample-lead", false, "/fixture/reply - --re {re}", false),
             ("sample-lead", true, "", false),
             ("sample-lead", true, " \t", false),
+            ("sample-lead", true, "/fixture/reply -", false),
+            ("sample-lead", true, "/fixture/reply - --re previous", false),
         ] {
             let data = try JSONSerialization.data(withJSONObject: [
                 "member_key": member, "enabled": enabled, "reply_template": template, "rows": [],

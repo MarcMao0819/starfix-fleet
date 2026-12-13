@@ -78,7 +78,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
         let screens = DisplayEnvironment.screens.map(\.display)
         for entry in menu.items {
             if entry.action == #selector(checkForUpdates) {
-                entry.title = UpdateCopy.menuTitle(language: lang, availableBuild: session.availableUpdateBuild)
+                let release = session.availableUpdate
+                entry.title = UpdateCopy.menuTitle(language: lang, availableBuild: release?.build, version: release?.version)
             } else if let choice = entry.representedObject as? DisplayChoice {
                 entry.state = choice.selected(in: preferences, among: screens) ? .on : .off
             } else if entry.action == #selector(selectLanguage(_:)) {
@@ -166,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenu
     @objc private func about() {
         let bundle = Bundle.main
         let date = try? bundle.executableURL?.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-        NSApp.orderFrontStandardAboutPanel(options: AboutPanel.options(info: bundle.infoDictionary ?? [:], date: date, language: lang))
+        NSApp.orderFrontStandardAboutPanel(options: AboutPanel.options(info: LocalVersion.info, date: date, language: lang))
     }
 
     @objc private func showReleaseNotes() {

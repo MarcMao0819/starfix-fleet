@@ -223,11 +223,6 @@ struct TerminalCopyModeInputTests {
     }
 
     private func waitFor(_ phase: String, condition: @MainActor () async throws -> Bool) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(4)
-        while try await !condition() {
-            try #require(clock.now < deadline, Comment(rawValue: phase))
-            try await Task.sleep(for: .milliseconds(25))
-        }
+        try #require(try await AppTestWait.until(condition), Comment(rawValue: phase))
     }
 }

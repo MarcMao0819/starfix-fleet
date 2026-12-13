@@ -21,6 +21,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 PUBLISH = ROOT / "apps/mac/scripts/publish-lan.sh"
 INSTALL = ROOT / "apps/mac/scripts/install-app.sh"
+BUILD = ROOT / "apps/mac/scripts/build-app.sh"
+VERSION = (ROOT / "VERSION").read_text().strip()
 
 
 def free_port():
@@ -62,7 +64,9 @@ def make_app(root, leak=None, bundle_name="Starfix", script=None):
         "CFBundleIdentifier": "org.multi-agent-commander.fleet",
         "CFBundleName": bundle_name,
         "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": VERSION,
         "CFBundleVersion": str(build),
+        "LSMinimumSystemVersion": "14.0",
         "FleetCommit": "abc1234",
         "FleetBuiltAt": "noon",
     }
@@ -85,8 +89,9 @@ def make_app(root, leak=None, bundle_name="Starfix", script=None):
     )
     if leak is not None:
         (app / "Contents" / "note.txt").write_text(leak, encoding="utf-8")
-    (root / f"{bundle_name}.zip").write_bytes(b"zip-bytes")
-    (root / f"{bundle_name}.dmg").write_bytes(b"dmg-bytes")
+    stem = f"{bundle_name}-{VERSION}-{build}"
+    (root / f"{stem}.zip").write_bytes(b"zip-bytes")
+    (root / f"{stem}.dmg").write_bytes(b"dmg-bytes")
     return app
 
 
@@ -138,6 +143,80 @@ def new_source(root, script=None):
     app = make_app(root / "src", leak="# new", script=script)
     sign(app)
     return app
+
+
+class PackageVersionTests(unittest.TestCase):
+    def test_version_file_controls_bundle_and_installer(self):
+        # 只运行正式脚本写清单的那段，假仓库提供固定的提交数。
+        script = BUILD.read_text()
+        metadata = script[script.index('source "$MAC_DIR/scripts/release-names.sh"'):script.index("LOCAL_IDENTITY_NAME=")]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            app = make_app(root)
+            version = "5.3.7"
+            (root / "VERSION").write_text(version + "\n")
+            env = dict(os.environ, ROOT=folder, MAC_DIR=str(BUILD.parents[1]), CONTENTS_DIR=str(app / "Contents"))
+            git = """git() {
+                case "$3 $4 $5" in
+                  "rev-list --count HEAD") echo 42 ;;
+                  "rev-parse --short HEAD") echo abc1234 ;;
+                  *) return 1 ;;
+                esac
+            }
+            """
+            run = ["bash", "-euc", git + metadata + 'echo "$RELEASE_STEM"']
+            result = subprocess.run(run, env=env, check=True, text=True, capture_output=True)
+            stem = f"Starfix-{version}-42"
+            self.assertEqual(result.stdout.strip(), stem)
+            info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleShortVersionString"], version)
+            self.assertEqual(info["CFBundleVersion"], "42")
+            self.assertEqual(info["FleetCommit"], "abc1234")
+            disk = root / "disk"
+            disk.mkdir()
+            subprocess.run(["bash", BUILD.parent / "installer/build-pkg.sh", app, root / "stage", disk],
+                           check=True, capture_output=True)
+            package = f"安装 {stem}.pkg"
+            self.assertTrue((disk / package).is_file())
+            self.assertIn(package, (disk / "先看我.txt").read_text())
+            for invalid in ("", "5.3", "../5.3.7", "5.3.7\n6.7.8"):
+                (root / "VERSION").write_text(invalid)
+                self.assertNotEqual(subprocess.run(run, env=env, capture_output=True).returncode, 0)
+
+    def test_files_only_uses_bundled_version_and_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            app = make_app(root)
+            dest = root / "release"
+            env = dict(os.environ, FLEET_RELEASE_FROM=folder, FLEET_RELEASE_DIR=str(dest), FLEET_RELEASE_PORT=str(free_port()))
+            command = ["bash", PUBLISH, "--files-only"]
+            plist = app / "Contents/Info.plist"
+            info = plistlib.loads(plist.read_bytes())
+            info["CFBundleShortVersionString"] = "7.8.9"
+            plist.write_bytes(plistlib.dumps(info))
+            self.assertNotEqual(subprocess.run(command, env=env, capture_output=True).returncode, 0)
+            self.assertFalse((dest / "latest.json").exists())
+            for ext in ("zip", "dmg"):
+                (root / f"Starfix-{VERSION}-4.{ext}").rename(root / f"Starfix-7.8.9-4.{ext}")
+            subprocess.run(command, env=env, check=True, capture_output=True)
+            manifest = json.loads((dest / "latest.json").read_bytes())
+            self.assertEqual(manifest["version"], "7.8.9")
+            self.assertEqual(manifest["zip"], "Starfix-update-7.8.9-4.zip")
+            self.assertEqual(manifest["dmg"], "Starfix-7.8.9-4.dmg")
+            self.assertEqual(manifest["build"], 4)
+            self.assertEqual(manifest["commit"], "abc1234")
+            self.assertEqual(manifest["built_at"], "noon")
+            package = dest / manifest["zip"]
+            self.assertEqual(hashlib.sha256(package.read_bytes()).hexdigest(), manifest["zip_sha256"])
+            with zipfile.ZipFile(package) as archive:
+                self.assertIn("Fleet.app/Contents/MacOS/FleetApp", archive.namelist())
+            page = (dest / "index.html").read_text()
+            self.assertIn("7.8.9（4）", page)
+            self.assertIn("安装 Starfix-7.8.9-4.pkg", page)
+            for ext in ("zip", "dmg"):
+                name = f"Starfix-7.8.9-4.{ext}"
+                self.assertIn(f'href="{name}"', page)
+                self.assertEqual((dest / name).read_bytes(), (root / name).read_bytes())
 
 
 class LanReleaseTests(unittest.TestCase):
@@ -199,25 +278,30 @@ class LanReleaseTests(unittest.TestCase):
         page = urllib.request.urlopen(base + "/", timeout=3).read().decode("utf-8")
         self.assertIn("Starfix", page)
         self.assertIn("仍要打开", page)
-        self.assertIn("双击「安装 Starfix.pkg」", page)
+        self.assertIn(f"双击「安装 Starfix-{VERSION}-4.pkg」", page)
         self.assertIn("检查更新", page)
-        self.assertIn("版本 4", page)
+        self.assertIn(f"版本 {VERSION}（4）", page)
+        for ext in ("zip", "dmg"):
+            name = f"Starfix-{VERSION}-4.{ext}"
+            self.assertIn(f'href="{name}"', page)
+            self.assertEqual((self.release / name).read_bytes(), (source / name).read_bytes())
         self.assertIn("这一版", page)
         self.assertIn("测试条目", page)
         changelog = json.loads(urllib.request.urlopen(base + "/changelog.json", timeout=3).read())
         self.assertEqual(changelog["entries"][0]["build"], 4)
         latest = urllib.request.urlopen(base + "/latest.json", timeout=3).read()
         payload = json.loads(latest)
+        self.assertEqual(payload["version"], VERSION)
         self.assertEqual(payload["build"], 4)
         self.assertEqual(payload["commit"], "abc1234")
         self.assertEqual(payload["built_at"], "noon")
-        self.assertEqual(payload["zip"], "Starfix-update-4.zip")
+        self.assertEqual(payload["zip"], f"Starfix-update-{VERSION}-4.zip")
         package = urllib.request.urlopen(base + "/" + payload["zip"], timeout=3).read()
         self.assertEqual(hashlib.sha256(package).hexdigest(), payload["zip_sha256"])
         with zipfile.ZipFile(io.BytesIO(package)) as archive:
             self.assertIn("Fleet.app/Contents/MacOS/FleetApp", archive.namelist())
         self.assertEqual(len(payload["zip_sha256"]), 64)
-        self.assertEqual(payload["dmg"], "Starfix.dmg")
+        self.assertEqual(payload["dmg"], f"Starfix-{VERSION}-4.dmg")
         with self.assertRaises(urllib.error.HTTPError) as caught:
             urllib.request.urlopen(base + "/../secret", timeout=3)
         self.assertEqual(caught.exception.code, 404)

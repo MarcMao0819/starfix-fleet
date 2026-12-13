@@ -16,8 +16,9 @@ One resident thread in the board process. Every pass reads a few small files; it
   turns a click into the owner's answer through the board's own protocol: the per-question lock
   ``matters/.answer-locks/<sha256(id)>`` taken without waiting, then ``matters/owner.jsonl`` under flock. The
   first decision row wins; a later click or a later board answer finds it and sends nothing.
-- A winning answer goes to the asking member and is filed for the secretary, one receipt per target, like the
-  board. A target marked in flight before a restart is recorded as ``unconfirmed`` and is never sent twice.
+- A winning answer normally goes to the asking member and is filed for the secretary. For older crew questions,
+  public or private, only the registered parent may receive it. Without a parent it stays in the answer record.
+  A target marked in flight before a restart is recorded as ``unconfirmed`` and is never sent twice.
 - Once a question has a decision its card is patched to the final status with the buttons removed.
 - Fallback: when the helper's process is not running (``kill -0`` on ``data/ws.pid``), a card cannot be sent,
   the question has more options than a card holds, or nobody clicks or answers within ten minutes of the card
@@ -57,7 +58,7 @@ if SCRIPTS not in sys.path:
 
 import fleet_features
 import matters
-from fleet_roster import atomic_write
+from fleet_roster import answer_recipient, atomic_write
 from away_journal import ZONE, answer_lock, decision, file_copy, owner_update, utc_stamp
 
 FOLDER = 'away-card'
@@ -637,12 +638,14 @@ class AwayCards:
                     raise Mine()
                 pick['phase'] = 'lost'
                 return None
-            targets = {pick['asker']: 'unconfirmed'}
-            if pick['copy'] and pick['asker'] != pick['secretary']:
+            target = answer_recipient(roster, pick['asker'])
+            targets = {target: 'unconfirmed'} if target else {}
+            copy = pick['copy'] and target == pick['asker']
+            if copy and pick['asker'] != pick['secretary']:
                 targets[COPY_TARGET] = 'unconfirmed'
             return dict(kind='answer', id=qid, text=pick['text'], token=pick['token'], targets=targets,
                         message=pick['message'], question=spec['title'], asker=pick['asker'],
-                        secretary=pick['secretary'], copyRequested=pick['copy'], copyID=pick['copy_id'],
+                        secretary=pick['secretary'], copyRequested=copy, copyID=pick['copy_id'],
                         copyTime=pick['copy_time'], source='feishu-card', card=card['key'])
 
         try:
@@ -698,6 +701,14 @@ class AwayCards:
 
         asker, secretary = pick['asker'], pick['secretary']
         source = 'client' if private else 'away-card'
+        # Recheck even for a private pick or a claim saved before the crew rule.
+        target = answer_recipient(roster, asker)
+        if target != asker:
+            if target:
+                attempt(target, lambda: self._send(roster, target, pick['message'], source))
+            pick['phase'] = 'done'
+            self._save()
+            return
         outcome = attempt(asker, lambda: self._send(roster, asker, pick['message'], source))
         if private:
             if secretary != asker:

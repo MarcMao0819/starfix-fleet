@@ -10,10 +10,17 @@ import unittest
 from datetime import timedelta
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+HERE = Path(__file__).resolve().parent
+FIXTURES = HERE.parent / "tests" / "fixtures"
+for path in (HERE, FIXTURES):
+    if str(path) not in sys.path:
+        sys.path.insert(0, str(path))
+from fleet_env import module_fixture
 from api_ledger import API, Closed, initialize, locations, today
 from api_seats import ULTRA_MESSAGE, check, database, exhausted_at
 import quota
+
+setUpModule, tearDownModule = module_fixture()
 
 
 class FleetApiReadout(unittest.TestCase):
@@ -22,18 +29,26 @@ class FleetApiReadout(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
         self.fleet = self.home / "fleet"
+        patched = patch.dict(os.environ, {"HOME": str(self.home)})
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.env = {
+            "HOME": str(self.home),
+            "FLEET_HOME": str(self.fleet),
+            "CODEX_HOME": str(self.home / "codex"),
+        }
         self.config, self.root = locations(self.home, self.fleet)
         self.config.parent.mkdir(parents=True)
         reset = (today() + timedelta(days=15)).isoformat()
-        self.spec = dict(start=today().isoformat(), reset=reset, valid_until=reset, opening_usd="12.30", limit_usd=200)
+        self.spec = dict(ledger_bindings={}, start=today().isoformat(), reset=reset, valid_until=reset,
+                         opening_usd="12.30", limit_usd=200)
         self.config.write_text(json.dumps({p: self.spec for p in API}))
         for profile in API:
             initialize(profile, self.config, self.root)
 
     def test_five_profiles_with_no_network(self):
-        env = {"HOME": str(self.home), "FLEET_HOME": str(self.fleet)}
         with patch("urllib.request.urlopen", side_effect=AssertionError("network")):
-            line = quota.fleet_line(env)
+            line = quota.fleet_line(self.env)
         self.assertIn("Google Ultra 试点额度读不到", line)
         for label in ("Gemini API", "OpenAI API", "Claude API 1", "Claude API 2"):
             self.assertIn(label + " 本期用 $12.30／$200（" + self.spec["reset"][5:] + " 重置）", line)
@@ -46,20 +61,18 @@ class FleetApiReadout(unittest.TestCase):
         self.config.unlink()
         for journal in self.root.iterdir():
             journal.unlink()
-        env = {"HOME": str(self.home), "FLEET_HOME": str(self.fleet)}
         for primary in (quota.FLEET_UNREAD_LINE, "舰队额度：样例。"):
             with self.subTest(primary=primary), patch.object(quota, "_fleet_now", return_value=primary):
-                self.assertEqual(quota.fleet_line(env), primary)
+                self.assertEqual(quota.fleet_line(self.env), primary)
 
     def test_slow_or_broken_local_reader_stays_inside_the_fleet_timeout(self):
-        env = {"HOME": str(self.home), "FLEET_HOME": str(self.fleet)}
         release = threading.Event()
         with patch.object(quota, "_fleet_now", return_value=quota.FLEET_UNREAD_LINE):
             for failure in (lambda *_: release.wait(1), OSError("fixture")):
                 with self.subTest(), patch("api_seats.lines", side_effect=failure):
                     start = time.monotonic()
                     try:
-                        self.assertEqual(quota.fleet_line(env, timeout=.05), quota.FLEET_UNREAD_LINE)
+                        self.assertEqual(quota.fleet_line(self.env, timeout=.05), quota.FLEET_UNREAD_LINE)
                         self.assertLess(time.monotonic() - start, .5)
                     finally:
                         release.set()

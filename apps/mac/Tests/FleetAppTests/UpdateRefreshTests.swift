@@ -30,6 +30,7 @@ struct UpdateRefreshTests {
         #expect(installed.release.checksum == latest.checksum)
         #expect(installed.release.zipName == "Starfix-489.zip")
         #expect(installed.note == "弹框时是 485，点确定时最新是 489，装 489")
+        #expect(installed.dialog.contains("3.4.5（485）"))
         #expect(installed.dialog.contains(Self.offeredShown))
         #expect(!installed.dialog.contains("05:06"))
     }
@@ -48,6 +49,7 @@ struct UpdateRefreshTests {
         #expect(installed.release.checksum == same.checksum)
         #expect(installed.release.zipName == "Starfix-485.zip")
         #expect(installed.note == "弹框时是 485，点确定时最新是 485，装 485")
+        #expect(installed.dialog.contains("3.4.5（485）"))
         #expect(installed.dialog.contains(Self.offeredShown))
         #expect(!installed.dialog.contains("05:06"))
     }
@@ -60,6 +62,7 @@ struct UpdateRefreshTests {
         #expect(installed.release.checksum == offered.checksum)
         #expect(installed.release.zipName == "Starfix-485.zip")
         #expect(installed.note == "弹框时是 485，点确定时查不到，装 485")
+        #expect(installed.dialog.contains("3.4.5（485）"))
         #expect(installed.dialog.contains(Self.offeredShown))
     }
 
@@ -101,15 +104,16 @@ struct UpdateRefreshTests {
         await withCheckedContinuation { continuation in
             controller.check(manual: false) { continuation.resume() }
         }
-        #expect(controller.availableBuild == offered.build)
-        #expect(UpdateCopy.menuTitle(language: "zh", availableBuild: controller.availableBuild) == "有新版本（485）…")
+        #expect(controller.availableRelease?.build == offered.build)
+        let available = try #require(controller.availableRelease)
+        #expect(UpdateCopy.menuTitle(language: "zh", availableBuild: available.build, version: available.version) == "有新版本 3.4.5（485）…")
         #expect(!FileManager.default.fileExists(atPath: dialog.path))
         #expect(caught.release == nil)
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             controller.check(manual: true) { continuation.resume() }
         }
 
-        #expect(controller.availableBuild == nil)
+        #expect(controller.availableRelease == nil)
         let release = try #require(caught.release)
         let manifest = try #require(caught.manifest)
         #expect(manifest.host == "127.0.0.1")
@@ -134,7 +138,8 @@ struct UpdateRefreshTests {
         let log = try #require(Changelog.parse(data))
         let newest = try #require(log.entries.first { $0.build == 1056 })
         let body = String(decoding: data, as: UTF8.self)
-        let offered = changelogRelease(1056)
+        let offered = Published(build: 1056, commit: "dialog111", builtAt: Self.offeredTime,
+                                checksum: String(repeating: "ab", count: 32)).body
         let withNotes = try await recordedDialog(local: 1012, offered: offered, changelog: body, language: "zh")
         #expect(withNotes.kind == "confirm")
         #expect(withNotes.notes == Array(newest.zh.prefix(8)))
@@ -145,6 +150,7 @@ struct UpdateRefreshTests {
 
         let english = try await recordedDialog(local: 1012, offered: offered, changelog: body, language: "en")
         #expect(english.notes == Array(newest.en.prefix(8)))
+        #expect(english.text.contains("3.4.5 (1056)"))
         #expect(english.text.contains("3 more in Release Notes"))
         #expect(!english.text.contains(newest.zh[0]))
 
@@ -156,14 +162,14 @@ struct UpdateRefreshTests {
         #expect(missing.kind == "confirm")
         #expect(missing.notes.isEmpty)
         #expect(missing.more == 0)
-        #expect(missing.text == "有可用更新\n发布于1999-01-02 03:04。更新时 Starfix 会退出，完成后自动打开。")
+        #expect(missing.text == "有可用更新 3.4.5（1056）\n发布于1999-01-02 03:04。更新时 Starfix 会退出，完成后自动打开。")
         #expect(!missing.text.contains("见更新日志"))
 
         let broken = try await recordedDialog(local: 1012, offered: offered, changelog: "{", language: "zh")
         #expect(broken.kind == "confirm")
         #expect(broken.notes.isEmpty)
         #expect(broken.more == 0)
-        #expect(broken.text == "有可用更新\n发布于1999-01-02 03:04。更新时 Starfix 会退出，完成后自动打开。")
+        #expect(broken.text == "有可用更新 3.4.5（1056）\n发布于1999-01-02 03:04。更新时 Starfix 会退出，完成后自动打开。")
 
         let started = ContinuousClock().now
         let slow = try await recordedDialog(local: 1012, offered: offered, changelog: body, language: "zh", changelogDelay: 3)
@@ -171,10 +177,6 @@ struct UpdateRefreshTests {
         #expect(slow.kind == "confirm")
         #expect(slow.notes.isEmpty)
         #expect(!slow.text.contains("见更新日志"))
-    }
-
-    private func changelogRelease(_ build: Int) -> String {
-        return #"{"build":\#(build),"commit":"dialog111","built_at":"1999-01-02T03:04:00+0800","zip":"Starfix-\#(build).zip","zip_sha256":"\#(String(repeating: "ab", count: 32))","dmg":"Starfix.dmg"}"#
     }
 
     private func recordedDialog(local: Int, offered: String, changelog: String?, language: String, changelogDelay: TimeInterval = 0) async throws -> RecordedDialog {
@@ -224,7 +226,7 @@ private struct Published {
     var checksum: String
 
     var body: String {
-        #"{"build":\#(build),"commit":"\#(commit)","built_at":"\#(builtAt)","zip":"Starfix-\#(build).zip","zip_sha256":"\#(checksum)","dmg":"Starfix-\#(build).dmg"}"#
+        #"{"version":"3.4.5","build":\#(build),"commit":"\#(commit)","built_at":"\#(builtAt)","zip":"Starfix-\#(build).zip","zip_sha256":"\#(checksum)","dmg":"Starfix-\#(build).dmg"}"#
     }
 }
 

@@ -1118,7 +1118,13 @@ def apply_member_live(payload, activity, live_vendors=None):
     for member in payload["members"]:
         local = member.get("execution_location") not in ("cloud", "unknown")
         info = activity.get(member["key"]) if local else None
-        member["live"] = named.get(info["status"], "idle") if info else None
+        status = info.get("status") if info else None
+        member["live"] = named.get(status, "idle") if status is not None else None
+        hint = info.get("hint") if info else None
+        if isinstance(hint, str) and hint:
+            member["live_hint"] = hint
+        else:
+            member.pop("live_hint", None)
         if info and info.get("binding_error"):
             member["live"] = None
             member["binding_error"] = info["binding_error"]

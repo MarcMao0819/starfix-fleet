@@ -13,6 +13,7 @@
     "看板未提供切座信息": "This board does not provide seat-switching details.",
     "暂时无法切座": "Seat switching is currently unavailable.",
     "先停下监听或等后台任务结束，再重试": "Stop the listener or wait for the background task to finish, then retry.",
+    "原会话挂着定时任务，请先记下并删掉，换完再重建": "Note the scheduled tasks and remove them before switching seats. Recreate them afterward.",
     "输入框里有没发的草稿，先发送或保存": "Send or save the unsent draft first.",
     "读不准它是否空闲，请先看终端": "Check the terminal to see whether the session is idle.",
     "另一个切座操作还在进行": "Another seat switch is still in progress.",
@@ -162,6 +163,7 @@
     "写下你的答案": "Your answer",
     "发送答案": "Send answer",
     "到期": "due",
+    "下一步": "Next step",
     "在跟": "Active",
     "等人": "Waiting",
     "过期": "Overdue",
@@ -223,6 +225,9 @@
     '舰员庚': 'Crew G', '舰员辛': 'Crew H', '舰员壬': 'Crew I',
     '待开工': 'Pending', '施工中': 'In progress',
     '闲着': 'Idle', '看不出忙闲': 'Can’t tell if busy', '已退出': 'Exited', '等你确认': 'Needs confirm', '等验收': 'To accept',
+    '发话受阻': "Can't send",
+    'Starfix 没有辅助功能权限，Gemini 后台发话用不了': "Starfix has no Accessibility permission, so Gemini background sending won't work",
+    'Gemini 窗口被隐藏或不在当前桌面': 'The Gemini window is hidden or not on the current desktop',
     '靠屏幕猜的，像在干活': 'Guessed from the screen, looks busy',
     '靠屏幕猜的，像闲着': 'Guessed from the screen, looks idle',
     '已交回执待验收': 'Receipt awaiting acceptance',
@@ -264,6 +269,19 @@
     '没送到，排队失败': 'Not delivered. Could not queue the message.',
     '已不在排队，没核到送达': 'No longer queued, and delivery was not confirmed',
     '发送中…': 'Sending…', '已送达': 'Delivered',
+    '排队': 'Queued',
+    '已写入': 'Typed in',
+    '已写入（读屏）': 'Typed in (screen check)',
+    '已送达（读屏）': 'Delivered (screen check)',
+    '排队（读屏）': 'Queued (screen check)',
+    '排队 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送': 'Queued. Still queued on this computer. It has not reached their window yet. It will be sent automatically when they are free.',
+    '排队（读屏） 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送': 'Queued (screen check). Still queued on this computer. It has not reached their window yet. It will be sent automatically when they are free.',
+    '排队 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回': 'Queued. Still queued on this computer. It has not reached their window yet; it will be sent automatically when they are free, or you can withdraw it.',
+    '排队（读屏） 这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回': 'Queued (screen check). Still queued on this computer. It has not reached their window yet; it will be sent automatically when they are free, or you can withdraw it.',
+    '排队 已排队，对方这一步做完就看到': 'Queued. They will see this after their current step.',
+    '排队（读屏） 已排队，对方这一步做完就看到': 'Queued (screen check). They will see this after their current step.',
+    '未确认，请先查看对话再重发': 'Unconfirmed. Check the conversation before resending.',
+    '未确认（读屏），请先查看对话再重发': 'Unconfirmed (screen check). Check the conversation before resending.',
     '重发': 'Resend', '不要了': 'Dismiss',
     '话没送到，再发一次。': 'Send the message again if it did not arrive.',
     '已在对方那边撤掉，或不需要这句话了。': 'Mark it withdrawn if you removed it there or no longer need it.',
@@ -275,6 +293,8 @@
     '投递号或成员不正确。': 'Invalid delivery ID or recipient.',
     '看板正忙，请稍后再点。': 'The board is busy. Try again shortly.',
     '未能确认结果，请刷新看板。': 'Could not confirm the result. Refresh the board.',
+    '收件人、通道或草稿已变，话没发出去，请核对后再发': 'Recipient, channel or draft changed. Check before sending again.',
+    '草稿的发送通道已变，话没发出去，请切回原通道或编辑后再发': 'Channel changed. Switch back or edit the draft before sending.',
     '已撤回，没发出去': 'Withdrawn, not sent',
     '拖进输入框，撤回来改': 'Drag into the composer to withdraw and edit',
     '已经送到，撤不回了': 'Already delivered. It cannot be withdrawn.',
@@ -385,6 +405,7 @@
     '正在关闭题目': 'Closing question',
     '正在关闭题目…': 'Closing question…',
     '未能送出，请重试': 'Could not send. Try again.',
+    '未找到直属舰长，答复仅保存在 Fleet': 'No registered lead found. Answer saved in Fleet only.',
     '没答上，请再试': 'Could not save the answer. Please try again.',
     '没关上，请再试': 'Could not close this question. Please try again.',
     '负责人关掉了': 'Closed by owner',
@@ -609,6 +630,28 @@
     if (task && task !== '待开工') return task;
     if (hasPendingTask(person) || (task && !registered)) return '待开工';
     return restStatus(live);
+  }
+
+  // 看板这一行的 live_hint。只有 trim 之后还有字的字符串算有提示；没字段、null、空串、全空白、数字、对象都当没有。
+  function liveHintText(row) {
+    const raw = row ? row.live_hint : undefined;
+    if (typeof raw !== 'string') return '';
+    return raw.trim();
+  }
+
+  // 已退出和三种要人管的任务优先。其余有提示时，状态和详情改成提示原文，颜色跟卡住一样。
+  // 提示按看板行的 key 取，live 是 null、没有 live_basis 时也读得到。带队那一行只看自己的提示。
+  function applyLiveHint(node, hint) {
+    if (!hint) return;
+    node.liveHint = hint;
+    if (node.status === '已退出' || PRIORITY_STATUS.has(node.status)) return;
+    const previous = node.status;
+    node.status = hint;
+    if (node.detail === previous) node.detail = hint;
+    else if (typeof node.detail === 'string' && node.detail.startsWith(`${previous} · `)) {
+      node.detail = `${hint} · ${node.detail.slice(previous.length + 3)}`;
+    }
+    node.state = 'blocked';
   }
 
   function memberRow(board, member, boardRows) {
@@ -969,6 +1012,7 @@
       node.quotaSeat = (liveFam && liveFam !== rosterFam)
         ? (liveQuotaMap[liveFam] || node.displayVendor || '')
         : (member?.quota_seat ?? (vendorFamily(node.displayVendor || node.vendor) === 'codex' ? 'Codex' : ''));
+      applyLiveHint(node, liveHintText(boardRow));
       if (terminalFirstQuestion.has(node.key)) {
         node.status = '等负责人定';
         node.detail = terminalFirstQuestion.get(node.key);
@@ -1178,6 +1222,11 @@
     return JSON.stringify([key, id]);
   }
 
+  function deliveryStageApplies(status) {
+    return ['queued', 'queued-wait', 'queued-local', 'pending-local', 'desktop-queued',
+      'written', 'unconfirmed', 'delivered', 'desktop-delivered'].includes(status);
+  }
+
   let visibleDirectReceipts = new Set();
   // Member sends can finish before their journal row reaches the page. Keep at most
   // one board window of new replies until the next snapshot. Main sends also have a local bubble.
@@ -1258,6 +1307,11 @@
         text: tracked ? originalText : (receipt && text.startsWith(receipt) ? text.slice(receipt.length) : text),
         originalText, deliveryStatus, boardStatus, deliveryId: tracked ? c.deliveryId : undefined,
         recipientKey: c.recipientKey, room: c.room === true,
+        ...(deliveryStageApplies(deliveryStatus) && typeof c.deliveryStage === 'string' && c.deliveryStage ? {
+          deliveryStage: c.deliveryStage,
+          ...(typeof c.deliveryEvidence === 'string' && c.deliveryEvidence ? { deliveryEvidence: c.deliveryEvidence } : {}),
+          ...(typeof c.deliveryQueue === 'string' && c.deliveryQueue ? { deliveryQueue: c.deliveryQueue } : {}),
+        } : {}),
         sealed: false, doc: null,
       });
     });
@@ -1486,18 +1540,21 @@
 
   // 一行两段：`status` 是状态，`extra` 是说明。给了 `crewCount` 就是舰长那一行，没带人就只写状态。
   function railLine(node, lang, crewCount) {
-    const status = railStatus(node && node.status, lang);
-    if (typeof crewCount === 'number') {
-      const count = crewCount > 0 ? (lang === 'en' ? `${crewCount} crew` : `${crewCount} 个舰员`) : '';
-      return { status, extra: count };
-    }
-    const vendor = node && !node.lead && !node.isOwner ? tr(node.displayVendor || node.vendor || '', lang) : '';
-    return { status, extra: vendor };
+    const hinted = Boolean(node && node.liveHint && node.status === node.liveHint);
+    const status = hinted ? tr('发话受阻', lang) : railStatus(node && node.status, lang);
+    const extra = typeof crewCount === 'number'
+      ? (crewCount > 0 ? (lang === 'en' ? `${crewCount} crew` : `${crewCount} 个舰员`) : '')
+      : (node && !node.lead && !node.isOwner ? tr(node.displayVendor || node.vendor || '', lang) : '');
+    const line = { status, extra };
+    if (hinted) line.title = tr(node.liveHint, lang);
+    return line;
   }
 
   // 看板每 3 秒来一次，多数时候这一行的字没变：没变就不动它。
+  // 有发话提示时，这一行的 title 是全文；没有提示不加 title。
   function fillRailLine(ms, line) {
-    const stamp = `${line.status}\n${line.extra}`;
+    const title = line.title || '';
+    const stamp = `${line.status}\n${line.extra}\n${title}`;
     if (ms.__railLine === stamp) return;
     ms.__railLine = stamp;
     const doc = ms.ownerDocument || document;
@@ -1506,11 +1563,19 @@
     status.className = 'ms-st';
     status.textContent = line.status;
     ms.appendChild(status);
-    if (!line.extra) return;
-    const more = doc.createElement('span');
-    more.className = 'mx';
-    more.textContent = line.status ? ` · ${line.extra}` : line.extra;
-    ms.appendChild(more);
+    if (line.extra) {
+      const more = doc.createElement('span');
+      more.className = 'mx';
+      more.textContent = line.status ? ` · ${line.extra}` : line.extra;
+      ms.appendChild(more);
+    }
+    if (title) {
+      ms.title = title;
+      if (typeof ms.setAttribute === 'function') ms.setAttribute('title', title);
+    } else {
+      if (ms.title) ms.title = '';
+      if (typeof ms.removeAttribute === 'function' && ms.getAttribute?.('title') != null) ms.removeAttribute('title');
+    }
   }
 
   // 额度告警的小标记：贴在头像右上角，不占行宽；颜色按告警等级，悬停说哪家、哪个窗口、多少。
@@ -1591,7 +1656,14 @@
         mn.__mnStamp = mnStamp;
         const doc = mn.ownerDocument || document;
         mn.replaceChildren();
-        mn.appendChild(doc.createTextNode(displayName));
+        const prefix = displayName.match(/^(?:UX|脚本入码|MCP)-(?=\S)/)?.[0];
+        if (prefix) {
+          const direction = doc.createElement('span');
+          direction.className = 'rail-direction';
+          direction.textContent = prefix;
+          mn.appendChild(direction);
+        }
+        mn.appendChild(doc.createTextNode(prefix ? displayName.slice(prefix.length) : displayName));
         if (capTag) {
           const tag = doc.createElement('span');
           tag.className = 'tag';
@@ -1618,7 +1690,9 @@
         }
       } else {
         fillRailLine(ms, railLine(node, lang, crewCount));
-        const nextState = node.state || 'idle';
+        // 这两种状态在忙闲统计中都算空闲，清单上仍需分别提示。
+        const nextState = node.status === '已退出' ? 'exited'
+          : node.status === '等你确认' ? 'confirm' : node.state || 'idle';
         if (ms.dataset.state !== nextState) ms.dataset.state = nextState;
       }
     }
@@ -1686,9 +1760,11 @@
       setDepth(row, depth);
       updateMemberRow(row, cell.lead, lang, cell.crew.length, 'lead');
       if (cell.crew.some(n => n.lead)) {
+        const line = railLine(cell.lead, lang);
         fillRailLine(row.querySelector('.ms'), {
-          status: railStatus(cell.lead.status, lang),
+          status: line.status,
           extra: tr(cell.crew.length === 1 ? '1 位直属成员' : '{n} 位直属成员', lang).replace('{n}', cell.crew.length),
+          title: line.title,
         });
       }
       if (expandable) {
@@ -2417,7 +2493,7 @@
   const Fleet = {
     SVG_NS, providerFace, shortRailLabel, tr, canonRole, conclusionHuman, diffBoards, planPlayback, memberView, memberGroups, memberColumnItems, railTiers, railLine, renderMemberGroups, clientHeading,
     shownVendor, shownModelOf, modelText, vendorHint, LIVE_FIELDS, SWAP_REASONS, swapReason,
-    parseQuestionOptions, deliveryKey, buildTimeline, formatTimeShort, ...time, svgEl, renderSvgAvatar,
+    parseQuestionOptions, deliveryKey, deliveryStageApplies, buildTimeline, formatTimeShort, ...time, svgEl, renderSvgAvatar,
     miniAvatarSvg, syncAvatar, renderMemberRows, renderDockItems, dockTip, dockLabel, reconcile, postNative,
     prefersReducedMotion, attachDock, attachDockColumn, state,
     COMPOSE_ENTER_MS, enterCommits, bindEnterToSend, afterComposition, replaceAround,

@@ -1,6 +1,6 @@
 """Background Accessibility (AX) delivery and cheap busy/idle probing for Gemini Desktop.
 
-Implements the GEMINI-AXWAKE contract:
+Contract:
 - Uses `/usr/bin/osascript -l JavaScript` (System Events) without activating Gemini,
   synthesizing keystrokes/mouse events, or touching the clipboard.
 - Locates the composer by AX role (never fixed index, never scanning transcript rows).
@@ -14,6 +14,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -35,6 +36,9 @@ POLL_BASE_INTERVAL_SECONDS = 120.0
 POLL_MAX_INTERVAL_SECONDS = 600.0
 QUEUE_EXPIRE_SECONDS = 1800.0
 WORKER_LIVE_TTL_SECONDS = 60.0
+# drain 撞锁时最多等这么久去拿锁；拿不到回 contended，15 秒后再探
+FRESH_LOCK_WAIT_SECONDS = PROBE_TIMEOUT_SECONDS + 1.0
+CONTENDED_RETRY_SECONDS = 15.0
 
 PERMISSION_ERROR = "请在 系统设置 → 隐私与安全性 → 辅助功能 里允许 Starfix"
 NO_COMPOSER_ERROR = "Gemini 界面变了，找不到输入框"
@@ -44,15 +48,76 @@ BUSY_QUEUED_NOTE = "已排队：Gemini 正在回答"
 DELIVERED_NOTE = "已送到会话"
 QUEUE_TIMEOUT_ERROR = "Gemini 一直在忙"
 UNBOUND_TITLE_HINT = "绑定 Gemini 对话后可后台投递"
+PERMISSION_HINT = "Starfix 没有辅助功能权限，Gemini 后台发话用不了"
+HIDDEN_ERROR = "Gemini 窗口被隐藏或不在当前桌面"
+HIDDEN_QUEUED_NOTE = "已排队：Gemini 窗口被隐藏或不在当前桌面"
+HIDDEN_TIMEOUT_ERROR = "Gemini 窗口一直被隐藏或不在当前桌面"
+BOARD_QUEUED_NOTE = "已排队：等看板代投"
+BOARD_TIMEOUT_ERROR = "看板一直没代投（排队超时）"
+OFFLINE_ERROR = "Gemini 桌面版未运行"
+OFFLINE_QUEUED_NOTE = "已排队：Gemini 桌面版未运行"
+OFFLINE_TIMEOUT_ERROR = "Gemini 桌面版一直未运行"
+NO_COMPOSER_QUEUED_NOTE = "已排队：Gemini 界面变了，找不到输入框"
+NO_COMPOSER_TIMEOUT_ERROR = "Gemini 界面变了，一直找不到输入框"
 
+_WAIT_NOTES = {
+    "busy": BUSY_QUEUED_NOTE,
+    "hidden": HIDDEN_QUEUED_NOTE,
+    "board": BOARD_QUEUED_NOTE,
+    "offline": OFFLINE_QUEUED_NOTE,
+    "no_composer": NO_COMPOSER_QUEUED_NOTE,
+}
+
+_TIMEOUT_ERRORS = {
+    "busy": QUEUE_TIMEOUT_ERROR,
+    "hidden": HIDDEN_TIMEOUT_ERROR,
+    "board": BOARD_TIMEOUT_ERROR,
+    "offline": OFFLINE_TIMEOUT_ERROR,
+    "no_composer": NO_COMPOSER_TIMEOUT_ERROR,
+}
+
+# -1719 两义：「不允许辅助访问」和「无效的索引」。权限只认文字，裸 -1719 归窗口不可用。
 _PERMISSION_MARKERS = (
-    "-25211",  # 非端口（macOS 辅助功能错误码）
-    "-1719",
-    "not allowed assistive",
-    "assistive access",
+    "not allowed assistive access",
     "不允许辅助访问",
+    "assistive access",
+    "-25211",  # 非端口（macOS 辅助功能错误码）
     "辅助功能",
 )
+_WINDOW_UNAVAILABLE_MARKERS = (
+    "-1719",
+    "invalid index",
+    "无效的索引",
+)
+
+_CHAT_TITLE_PREFIX = re.compile(r"^Gemini\s+[-\u2013\u2014](?:\s+|$)")
+_SAFE_REQUEST_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+
+
+def valid_request_id(value):
+    return isinstance(value, str) and bool(_SAFE_REQUEST_ID_RE.fullmatch(value))
+
+# 与 normalize_chat_title 行为一致的 JXA 版本，拼在 SAY_JXA 开头。
+_JS_CHAT_TITLE = r"""
+function normalizeChatTitle(value) {
+  return String(value == null ? '' : value).trim().replace(/^Gemini\s+[-\u2013\u2014](?:\s+|$)/, '').trim();
+}
+function chatTitleMatches(actual, expected) {
+  const want = normalizeChatTitle(expected);
+  return !want || normalizeChatTitle(actual) === want;
+}
+""".strip()
+
+
+def normalize_chat_title(value):
+    """Window name "Gemini - <sidebar title>" and the sidebar title itself normalize alike."""
+    text = str(value or "").strip()
+    return _CHAT_TITLE_PREFIX.sub("", text, count=1).strip()
+
+
+def chat_title_matches(actual, expected):
+    want = normalize_chat_title(expected)
+    return not want or normalize_chat_title(actual) == want
 
 _IN_PROC_PROBE_LOCK = threading.Lock()
 
@@ -92,7 +157,7 @@ function run() {
   const proc = procs[0];
   const wins = proc.windows();
   if (!wins.length) {
-    return JSON.stringify({ status: 'offline', busy: false, title: '' });
+    return JSON.stringify({ status: 'hidden', busy: false, title: '', reason: 'Gemini 窗口被隐藏或不在当前桌面' });
   }
   const win = wins[0];
   let title = '';
@@ -115,7 +180,7 @@ function run() {
 
 # Background AX delivery: sets AXTextArea.value and triggers AXPress on send_button.
 # Never activates Gemini, never synthesizes keystrokes/clicks, never uses clipboard.
-SAY_JXA = r"""
+SAY_JXA = _JS_CHAT_TITLE + "\n" + r"""
 function safeRole(el) { try { return String(el.role() || ''); } catch (e) { return ''; } }
 function safeAttr(el, name) {
   try {
@@ -168,7 +233,7 @@ function isBusy(pane) {
 }
 function run(argv) {
   const textFile = argv[0] || '';
-  const expectedTitle = String(argv[1] || '').trim();
+  const expectedTitle = normalizeChatTitle(argv[1]);
   const se = Application('System Events');
   const frontBefore = frontmostApp(se);
   const procs = se.processes.whose({ name: 'Gemini' });
@@ -177,12 +242,12 @@ function run(argv) {
   }
   const wins = procs[0].windows();
   if (!wins.length) {
-    return JSON.stringify({ ok: false, code: 'offline', reason: 'Gemini 桌面版没有打开主窗口', front_before: frontBefore });
+    return JSON.stringify({ ok: false, code: 'hidden', reason: 'Gemini 窗口被隐藏或不在当前桌面', front_before: frontBefore });
   }
   const win = wins[0];
   let title = '';
   try { title = String(win.name() || ''); } catch (e) { title = ''; }
-  if (expectedTitle && title.trim() !== expectedTitle) {
+  if (expectedTitle && !chatTitleMatches(title, expectedTitle)) {
     return JSON.stringify({
       ok: false,
       code: 'title_mismatch',
@@ -347,6 +412,11 @@ def _is_permission_error(text):
     return any(marker in lowered for marker in _PERMISSION_MARKERS)
 
 
+def _is_window_unavailable(text):
+    lowered = (text or "").lower()
+    return any(marker in lowered for marker in _WINDOW_UNAVAILABLE_MARKERS)
+
+
 def _parse_jxa_json(stdout):
     raw = (stdout or "").strip()
     if not raw:
@@ -358,13 +428,85 @@ def _parse_jxa_json(stdout):
         return None
 
 
-def probe_status(*, max_age=0.0, now=None, runner=None, state_dir=None, env=None):
+def _probe_cache_path(state_dir=None):
+    return default_state_dir(state_dir) / "probe-cache.json"
+
+
+@contextlib.contextmanager
+def _probe_lock(lock_path, wait):
+    """Hold the in-process lock and the machine-wide flock; yields False when either stays taken past `wait`."""
+    deadline = time.monotonic() + wait
+    acquired = _IN_PROC_PROBE_LOCK.acquire(timeout=wait) if wait > 0 else _IN_PROC_PROBE_LOCK.acquire(blocking=False)
+    if not acquired:
+        yield False
+        return
+    try:
+        with os.fdopen(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600), "r+") as lock_handle:
+            while True:
+                try:
+                    fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    left = deadline - time.monotonic()
+                    if left <= 0:
+                        yield False
+                        return
+                    time.sleep(min(0.05, left))
+            try:
+                yield True
+            finally:
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        _IN_PROC_PROBE_LOCK.release()
+
+
+def _run_probe(runner, stamp):
+    run = subprocess.run if runner is None else runner
+    try:
+        proc = run(
+            ["/usr/bin/osascript", "-l", "JavaScript", "-e", PROBE_JXA],
+            capture_output=True,
+            text=True,
+            timeout=PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {"status": "busy", "busy": True, "timeout": True, "title": "", "at": stamp}
+
+    combined = f"{proc.stderr or ''}\n{proc.stdout or ''}"
+    if proc.returncode != 0:
+        if _is_permission_error(combined):
+            return {"status": "permission_denied", "busy": False, "title": "", "error": PERMISSION_ERROR, "at": stamp}
+        if _is_window_unavailable(combined):
+            return {"status": "hidden", "busy": False, "title": "", "reason": HIDDEN_ERROR, "at": stamp}
+        return {
+            "status": "busy",
+            "busy": True,
+            "error": (proc.stderr or proc.stdout or f"退出码 {proc.returncode}").strip(),
+            "title": "",
+            "at": stamp,
+        }
+
+    parsed = _parse_jxa_json(proc.stdout)
+    if not parsed:
+        return {"status": "busy", "busy": True, "title": "", "at": stamp}
+    result = dict(parsed)
+    result["at"] = stamp
+    result.setdefault("busy", result.get("status") == "busy")
+    return result
+
+
+def probe_status(*, max_age=0.0, now=None, runner=None, state_dir=None, env=None, fresh=False):
     """Cheap busy/idle probe with 5s hard timeout, single-flight lock, and shared cache.
 
+    `fresh=True` is for the queue drain: it waits up to FRESH_LOCK_WAIT_SECONDS for the lock,
+    takes a cached result only when it is no older than this call, and answers
+    {"status": "contended"} instead of an older cached result when the lock stays taken.
     Never reads transcript rows or traverses the full window tree.
     """
     _guard_real_desktop(runner=runner, env=env, exit_name="gemini_ax.probe_status", target=GEMINI_APP_NAME)
-    now = time.time() if now is None else float(now)
+    real_clock = now is None
+    now = time.time() if real_clock else float(now)
     sdir = default_state_dir(state_dir)
     sdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     cache_path = sdir / "probe-cache.json"
@@ -375,83 +517,36 @@ def probe_status(*, max_age=0.0, now=None, runner=None, state_dir=None, env=None
         if not cached:
             return None
         at = cached.get("at")
-        if max_age > 0 and isinstance(at, (int, float)) and (now - float(at)) <= float(max_age):
+        if not isinstance(at, (int, float)):
+            return None
+        if fresh:
+            return dict(cached, cached=True) if float(at) >= now else None
+        if max_age > 0 and (now - float(at)) <= float(max_age):
             return dict(cached, cached=True)
         return None
 
-    hit = _fresh_cached()
-    if hit is not None:
-        return hit
+    if not fresh:
+        hit = _fresh_cached()
+        if hit is not None:
+            return hit
 
-    if not _IN_PROC_PROBE_LOCK.acquire(blocking=False):
-        cached = _read_json(cache_path)
-        if cached:
-            return dict(cached, cached=True)
-        return {"status": "busy", "busy": True, "cached": True, "at": now}
-
-    try:
-        with os.fdopen(os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o600), "r+") as lock_handle:
-            try:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                cached = _read_json(cache_path)
-                if cached:
-                    return dict(cached, cached=True)
-                return {"status": "busy", "busy": True, "cached": True, "at": now}
-            try:
-                hit = _fresh_cached()
-                if hit is not None:
-                    return hit
-
-                run = subprocess.run if runner is None else runner
-                try:
-                    proc = run(
-                        ["/usr/bin/osascript", "-l", "JavaScript", "-e", PROBE_JXA],
-                        capture_output=True,
-                        text=True,
-                        timeout=PROBE_TIMEOUT_SECONDS,
-                        check=False,
-                    )
-                except subprocess.TimeoutExpired:
-                    result = {"status": "busy", "busy": True, "timeout": True, "title": "", "at": now}
-                    _atomic_write_json(cache_path, result)
-                    return result
-
-                combined = f"{proc.stderr or ''}\n{proc.stdout or ''}"
-                if proc.returncode != 0:
-                    if _is_permission_error(combined):
-                        return {
-                            "status": "permission_denied",
-                            "busy": False,
-                            "title": "",
-                            "error": PERMISSION_ERROR,
-                            "at": now,
-                        }
-                    result = {
-                        "status": "busy",
-                        "busy": True,
-                        "error": (proc.stderr or proc.stdout or f"退出码 {proc.returncode}").strip(),
-                        "title": "",
-                        "at": now,
-                    }
-                    _atomic_write_json(cache_path, result)
-                    return result
-
-                parsed = _parse_jxa_json(proc.stdout)
-                if not parsed:
-                    result = {"status": "busy", "busy": True, "title": "", "at": now}
-                    _atomic_write_json(cache_path, result)
-                    return result
-
-                result = dict(parsed)
-                result["at"] = now
-                result.setdefault("busy", result.get("status") == "busy")
-                _atomic_write_json(cache_path, result)
-                return result
-            finally:
-                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
-    finally:
-        _IN_PROC_PROBE_LOCK.release()
+    with _probe_lock(lock_path, FRESH_LOCK_WAIT_SECONDS if fresh else 0.0) as locked:
+        if not locked:
+            if fresh:
+                return {"status": "contended"}
+            cached = _read_json(cache_path)
+            if cached:
+                return dict(cached, cached=True)
+            return {"status": "busy", "busy": True, "cached": True, "at": now}
+        hit = _fresh_cached()
+        if hit is not None:
+            return hit
+        result = _run_probe(runner, now)
+        if real_clock:
+            # Stamp with the finish time so a drain that started while this probe ran can reuse it.
+            result["at"] = time.time()
+        _atomic_write_json(cache_path, result)
+        return result
 
 
 def current_window_title(*, runner=None, state_dir=None, env=None):
@@ -461,6 +556,8 @@ def current_window_title(*, runner=None, state_dir=None, env=None):
         raise PermissionError(PERMISSION_ERROR)
     if info.get("status") == "offline":
         raise RuntimeError("Gemini 桌面版未运行")
+    if info.get("status") == "hidden":
+        raise RuntimeError(HIDDEN_ERROR)
     title = str(info.get("title") or "").strip()
     if not title:
         raise RuntimeError("读不到 Gemini 当前对话标题")
@@ -509,6 +606,8 @@ def deliver_text(text, *, expected_title=None, runner=None, staging_dir=None, en
         if proc.returncode != 0:
             if _is_permission_error(combined):
                 return {"ok": False, "code": "permission_denied", "reason": PERMISSION_ERROR}
+            if _is_window_unavailable(combined):
+                return {"ok": False, "code": "hidden", "reason": HIDDEN_ERROR}
             detail = (proc.stderr or proc.stdout or f"退出码 {proc.returncode}").strip()
             return {"ok": False, "code": "error", "reason": detail}
 
@@ -562,6 +661,31 @@ def has_pending(root, sid):
     return any(isinstance(i, dict) and i.get("status") == "queued" for i in (raw.get("items") or []))
 
 
+def queue_file_readable(root, sid):
+    """Return True when the per-session AX queue file is absent or readable JSON; False on permission/IO errors."""
+    path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
+    try:
+        if not path.exists():
+            return True
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return isinstance(data, dict)
+    except (OSError, ValueError):
+        return False
+
+
+def _receipt_entry(item):
+    status = item.get("status", "queued")
+    entry = {"id": item["id"], "status": status}
+    note = item.get("note")
+    if status == "queued" and item.get("board_relay") and item.get("last_wait") in _WAIT_NOTES:
+        note = _WAIT_NOTES[item["last_wait"]]
+    if note:
+        entry["note"] = note
+    if item.get("error"):
+        entry["error"] = item["error"]
+    return entry
+
+
 def queue_receipts(root, sid):
     path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
     raw = _read_json(path)
@@ -571,17 +695,42 @@ def queue_receipts(root, sid):
     for item in (raw.get("items") or [])[-64:]:
         if not isinstance(item, dict) or not item.get("id"):
             continue
-        entry = {"id": item["id"], "status": item.get("status", "queued")}
-        if item.get("note"):
-            entry["note"] = item["note"]
-        if item.get("error"):
-            entry["error"] = item["error"]
-        out.append(entry)
+        out.append(_receipt_entry(item))
     return out
 
 
-def enqueue_ax(root, sid, text, request_id, *, expected_title, now=None):
+def all_queue_receipts(root, sid):
+    path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
+    raw = _read_json(path)
+    if not raw:
+        return []
+    return [_receipt_entry(item) for item in (raw.get("items") or []) if isinstance(item, dict) and item.get("id")]
+
+
+def find_queue_item(root, sid, request_id):
+    """Read-only lookup of a raw AX queue item (including content hash and status)."""
+    if not valid_request_id(request_id):
+        return None
+    path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
+    raw = _read_json(path)
+    if not raw:
+        return None
+    for item in reversed(raw.get("items") or []):
+        if isinstance(item, dict) and item.get("id") == request_id:
+            return dict(item)
+    return None
+
+
+def queue_receipt(root, sid, request_id):
+    """Read-only lookup of a single item in the per-session AX queue."""
+    item = find_queue_item(root, sid, request_id)
+    return _receipt_entry(item) if item is not None else None
+
+
+def enqueue_ax(root, sid, text, request_id, *, expected_title, now=None, hidden=False, wait=None):
     """Add a message to the per-session FIFO background AX queue."""
+    if not valid_request_id(request_id):
+        raise ValueError("投递编号格式无效")
     now = time.time() if now is None else float(now)
     digest = _text_hash(text)
     with _queue_lock(root, sid) as state:
@@ -590,31 +739,55 @@ def enqueue_ax(root, sid, text, request_id, *, expected_title, now=None):
                 if item.get("hash") != digest:
                     raise ValueError("这次投递的编号已用于其他内容")
                 return dict(item)
+        board_relay = False
+        if hidden:
+            effective_wait = "hidden"
+        elif wait == "board":
+            effective_wait = "board"
+            board_relay = True
+        elif wait in _WAIT_NOTES:
+            effective_wait = wait
+        else:
+            existing_queued = [i for i in state["items"] if i.get("status") == "queued"]
+            tail = existing_queued[-1] if existing_queued else None
+            if tail is not None and tail.get("board_relay"):
+                inherited = tail.get("last_wait")
+                effective_wait = inherited if inherited in _WAIT_NOTES else "board"
+                board_relay = True
+            else:
+                effective_wait = "busy"
         entry = {
             "id": request_id,
             "text": text,
             "hash": digest,
             "title": str(expected_title or "").strip(),
             "status": "queued",
-            "note": BUSY_QUEUED_NOTE,
+            "note": _WAIT_NOTES[effective_wait],
             "error": None,
             "queued_at": now,
             "updated_at": now,
+            "last_wait": effective_wait,
         }
+        if board_relay:
+            entry["board_relay"] = True
         state["items"].append(entry)
         if state["next_poll_at"] <= 0.0:
             state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
-            state["next_poll_at"] = now + POLL_BASE_INTERVAL_SECONDS
+            state["next_poll_at"] = now if effective_wait == "board" else (now + POLL_BASE_INTERVAL_SECONDS)
         return dict(entry)
 
 
 def record_delivered_ax(root, sid, text, request_id, *, expected_title, now=None):
     """Record an immediately delivered AX message in the queue ledger."""
+    if not valid_request_id(request_id):
+        raise ValueError("投递编号格式无效")
     now = time.time() if now is None else float(now)
     digest = _text_hash(text)
     with _queue_lock(root, sid) as state:
         for item in state["items"]:
             if item.get("id") == request_id:
+                if item.get("hash") and item.get("hash") != digest:
+                    raise ValueError("这次投递的编号已用于其他内容")
                 item["status"] = "delivered"
                 item["note"] = DELIVERED_NOTE
                 item["error"] = None
@@ -656,12 +829,68 @@ def recall_ax(root, sid, request_id):
     return None, None
 
 
-def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None):
+def _fail_items(items, reason, now):
+    for item in items:
+        item["status"] = "failed"
+        item["error"] = reason
+        item["note"] = reason
+        item["updated_at"] = now
+
+
+def fail_pending_ax(root, sid, reason, *, now=None):
+    """Fail every still-queued AX item for this session (used when clearing/stopping a session)."""
+    path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
+    if not path.is_file():
+        return []
+    now = time.time() if now is None else float(now)
+    with _queue_lock(root, sid) as state:
+        queued = [item for item in state["items"] if item.get("status") == "queued"]
+        if not queued:
+            return []
+        _fail_items(queued, reason, now)
+        state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
+        state["next_poll_at"] = 0.0
+        return [str(item["id"]) for item in queued if item.get("id")]
+
+
+def _mark_waiting(state, items, wait, now):
+    """Record why the queue waits; busy/offline/no_composer back off, hidden or first board probe uses base interval."""
+    from_board = bool(items) and all(item.get("last_wait") == "board" for item in items)
+    for item in items:
+        if (item.get("board_relay") or item.get("note") == BOARD_QUEUED_NOTE) and wait in _WAIT_NOTES:
+            item["note"] = _WAIT_NOTES[wait]
+        item["last_wait"] = wait
+    if wait == "hidden" or from_board:
+        state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
+        state["next_poll_at"] = now + POLL_BASE_INTERVAL_SECONDS
+        return
+    interval = min(float(state.get("poll_interval") or POLL_BASE_INTERVAL_SECONDS) * 2.0, POLL_MAX_INTERVAL_SECONDS)
+    state["poll_interval"] = interval
+    state["next_poll_at"] = now + interval
+
+
+def _recent_permission_denied(state_dir, now):
+    cached = _read_json(_probe_cache_path(state_dir))
+    if not cached or cached.get("status") != "permission_denied":
+        return None
+    at = cached.get("at")
+    if isinstance(at, (int, float)) and 0 <= now - float(at) <= ACTIVITY_CACHE_TTL_SECONDS:
+        return dict(cached, cached=True)
+    return None
+
+
+def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None, settled_out=None):
     """Process at most one queued AX message when idle, enforcing 30m expiry and 2m->10m backoff."""
     now = time.time() if now is None else float(now)
     path = Path(root) / ".gemini-ax-queue" / f"{sid}.json"
     if not path.is_file():
         return {"probed": False, "sent": 0, "expired": 0, "remaining": 0}
+
+    def _record_settled(items):
+        if settled_out is not None:
+            for item in items:
+                if item.get("id"):
+                    settled_out.append(_receipt_entry(item))
 
     with _queue_lock(root, sid) as state:
         queued_items = [item for item in state["items"] if item.get("status") == "queued"]
@@ -673,10 +902,9 @@ def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None):
         expired = 0
         for item in queued_items:
             if (now - float(item.get("queued_at") or now)) > QUEUE_EXPIRE_SECONDS:
-                item["status"] = "failed"
-                item["error"] = QUEUE_TIMEOUT_ERROR
-                item["note"] = QUEUE_TIMEOUT_ERROR
-                item["updated_at"] = now
+                reason = _TIMEOUT_ERRORS.get(item.get("last_wait"), QUEUE_TIMEOUT_ERROR)
+                _fail_items([item], reason, now)
+                _record_settled([item])
                 expired += 1
 
         remaining_items = [item for item in state["items"] if item.get("status") == "queued"]
@@ -688,21 +916,32 @@ def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None):
         if now < float(state.get("next_poll_at") or 0.0):
             return {"probed": False, "sent": 0, "expired": expired, "remaining": len(remaining_items)}
 
-        probe = probe_status(max_age=0.0, now=now, runner=runner, state_dir=state_dir, env=env)
+        probe = _recent_permission_denied(state_dir, now)
+        if probe is None:
+            probe = probe_status(now=now, runner=runner, state_dir=state_dir, env=env, fresh=True)
         status = probe.get("status")
+        if status == "contended":
+            state["next_poll_at"] = now + CONTENDED_RETRY_SECONDS
+            return {"probed": False, "sent": 0, "expired": expired, "remaining": len(remaining_items),
+                    "contended": True}
+
         if status == "permission_denied":
-            front = remaining_items[0]
-            front["status"] = "failed"
-            front["error"] = PERMISSION_ERROR
-            front["note"] = PERMISSION_ERROR
-            front["updated_at"] = now
-            left = sum(1 for item in state["items"] if item.get("status") == "queued")
-            return {"probed": True, "sent": 0, "expired": expired, "remaining": left, "error": PERMISSION_ERROR}
+            _fail_items(remaining_items, PERMISSION_ERROR, now)
+            _record_settled(remaining_items)
+            state["next_poll_at"] = 0.0
+            state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
+            return {"probed": True, "sent": 0, "expired": expired, "remaining": 0, "error": PERMISSION_ERROR}
+
+        if status == "hidden":
+            _mark_waiting(state, remaining_items, "hidden", now)
+            return {"probed": True, "sent": 0, "expired": expired, "remaining": len(remaining_items), "hidden": True}
+
+        if status in ("offline", "no_composer"):
+            _mark_waiting(state, remaining_items, status, now)
+            return {"probed": True, "sent": 0, "expired": expired, "remaining": len(remaining_items), status: True}
 
         if status != "idle":
-            interval = min(float(state.get("poll_interval") or POLL_BASE_INTERVAL_SECONDS) * 2.0, POLL_MAX_INTERVAL_SECONDS)
-            state["poll_interval"] = interval
-            state["next_poll_at"] = now + interval
+            _mark_waiting(state, remaining_items, "busy", now)
             return {"probed": True, "sent": 0, "expired": expired, "remaining": len(remaining_items), "busy": True}
 
         front = remaining_items[0]
@@ -710,6 +949,7 @@ def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None):
             front["text"],
             expected_title=front.get("title"),
             runner=runner,
+            staging_dir=default_state_dir(state_dir) / "tmp",
             env=env,
         )
         code = result.get("code")
@@ -718,22 +958,30 @@ def drain_queue(root, sid, *, now=None, runner=None, state_dir=None, env=None):
             front["note"] = DELIVERED_NOTE
             front["error"] = None
             front["updated_at"] = now
+            _record_settled([front])
             state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
             left = sum(1 for item in state["items"] if item.get("status") == "queued")
             state["next_poll_at"] = (now + POLL_BASE_INTERVAL_SECONDS) if left > 0 else 0.0
             return {"probed": True, "sent": 1, "expired": expired, "remaining": left}
 
         if code == "busy":
-            interval = min(float(state.get("poll_interval") or POLL_BASE_INTERVAL_SECONDS) * 2.0, POLL_MAX_INTERVAL_SECONDS)
-            state["poll_interval"] = interval
-            state["next_poll_at"] = now + interval
+            _mark_waiting(state, remaining_items, "busy", now)
             return {"probed": True, "sent": 0, "expired": expired, "remaining": len(remaining_items), "busy": True}
 
+        if code == "hidden":
+            _mark_waiting(state, remaining_items, "hidden", now)
+            return {"probed": True, "sent": 0, "expired": expired, "remaining": len(remaining_items), "hidden": True}
+
+        if code == "permission_denied":
+            _fail_items(remaining_items, PERMISSION_ERROR, now)
+            _record_settled(remaining_items)
+            state["next_poll_at"] = 0.0
+            state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
+            return {"probed": True, "sent": 0, "expired": expired, "remaining": 0, "error": PERMISSION_ERROR}
+
         reason = str(result.get("reason") or "后台投递失败")
-        front["status"] = "failed"
-        front["error"] = reason
-        front["note"] = reason
-        front["updated_at"] = now
+        _fail_items([front], reason, now)
+        _record_settled([front])
         state["poll_interval"] = POLL_BASE_INTERVAL_SECONDS
         left = sum(1 for item in state["items"] if item.get("status") == "queued")
         state["next_poll_at"] = (now + POLL_BASE_INTERVAL_SECONDS) if left > 0 else 0.0

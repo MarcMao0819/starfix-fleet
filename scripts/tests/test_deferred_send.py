@@ -586,19 +586,79 @@ class DeferredWorkerTests(unittest.TestCase):
         self.assertEqual(events[0]["text"], "body")
         self.assertNotIn("text", events[1])
 
+    def test_cursor_room_receipts_keep_the_verified_message_after_file_handoff(self):
+        script = r"""
+set -eu
+source "$1/lib/composer.sh"
+source "$1/lib/dispatch.sh"
+MSG="$2"
+KW="$3"
+CLI=cursor
+begin_dispatch probe client
+dispatch_backend=tmux
+attribute_room_header
+hand_long_cursor_message
+[[ "$MSG" == "完整读 "*" 照做。" ]]
+if [ "$4" = enqueue ]; then
+  deferred_binding() { echo binding; }
+  finish_unknown_target
+fi
+export FLEET_SEND_BODY=fixture
+prepare_dispatch_submit
+cp "$FLEET_HOME/.send-queue/$FLEET_DELIVERY_ID.json" "$FLEET_HOME/prepared"
+finish_send 0 delivered DELIVERED
+"""
+        target = sender.target_key(dict(backend="tmux", socket="", endpoint="probe"))
+        # 占住本隔离实例的工作锁，入队不启动实际投递。
+        with sender.queue.sender_lock(self.home, "deferred-worker:" + target):
+            for action in ("record", "enqueue"):
+                for valid in (True, False):
+                    ident = "room-cursor-" + action + ("" if valid else "-wrong")
+                    token = ident if valid else "other"
+                    text = f"【负责人·聊天室】\n请看这个需求\n回话：local-say.py --room --from lead - --re {token}"
+                    env = child_env(self.home, FLEET_ROOM="1", FLEET_TARGET_VENDOR="Cursor",
+                                    FLEET_DISPATCH_SOURCE="client", FLEET_DELIVERY_ID=ident, FLEET_TMUX_SOCKET="")
+                    subprocess.run(["bash", "-c", script, "probe", str(sender.HERE), text, token, action],
+                                   env=env, check=True, capture_output=True, text=True)
+                    row = sender.queue.load(self.home, ident)
+                    if action == "record":
+                        with self.subTest(stage="prepare", valid=valid):
+                            prepared = json.loads((self.home / "prepared").read_text())
+                            self.assertIs(prepared["room"], valid)
+                    with self.subTest(stage=action, valid=valid):
+                        self.assertIs(row["room"], valid)
+                        if valid:
+                            self.assertEqual(row["text"], text)
+                    if action == "enqueue":
+                        with self.subTest(stage="replay", valid=valid), patch.object(subprocess, "run",
+                                return_value=subprocess.CompletedProcess([], 2, b"DEFERRED_WAIT")) as run:
+                            sender.attempt(self.home, row, Mock())
+                            self.assertEqual(run.call_args.kwargs["env"].get("FLEET_ROOM"), "1" if valid else None)
+                            if valid:
+                                self.assertEqual(run.call_args.args[0][-2:], [text, token])
+
     def test_room_flag_is_scoped_to_the_stored_deferred_delivery(self):
         owner = "【负责人·聊天室】"
+        message = f"{owner}\n正文\n回话：local-say.py --room --from sample - --re room"
         with patch.dict(os.environ, FLEET_DELIVERY_ID="room", FLEET_ROOM="1", FLEET_DISPATCH_SOURCE="client"), \
                 patch.object(sender, "start"):
             ident = sender.enqueue(self.home, "tmux", "session", "session", "claude", "Claude",
-                                   "binding", owner, "client", f"{owner}\n正文")
+                                   "binding", owner, "client", message)
+            with patch.dict(os.environ, FLEET_DELIVERY_ID="different"):
+                other = sender.enqueue(self.home, "tmux", "session", "session", "claude", "Claude",
+                                       "binding", owner, "client", message)
+                with self.subTest(case="错号入队"):
+                    self.assertIs(sender.queue.load(self.home, other)["room"], False)
         row = sender.queue.load(self.home, ident)
         self.assertIs(row["room"], True)
         with patch.dict(os.environ, FLEET_ROOM="0"), patch.object(subprocess, "run",
                 return_value=subprocess.CompletedProcess([], 2, b"DEFERRED_WAIT")) as run:
             sender.attempt(self.home, row, Mock())
             self.assertEqual(run.call_args.kwargs["env"]["FLEET_ROOM"], "1")
-            self.assertEqual(run.call_args.args[0][-2:], [f"{owner}\n正文", owner])
+            self.assertEqual(run.call_args.args[0][-2:], [message, owner])
+            with self.subTest(case="重放错号"):
+                sender.attempt(self.home, dict(row, text=message + "-other"), Mock())
+                self.assertNotIn("FLEET_ROOM", run.call_args.kwargs["env"])
         with patch.dict(os.environ, FLEET_ROOM="1"), patch.object(subprocess, "run",
                 return_value=subprocess.CompletedProcess([], 2, b"DEFERRED_WAIT")) as run:
             sender.attempt(self.home, dict(row, room=False), Mock())

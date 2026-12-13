@@ -12,12 +12,24 @@ import threading
 import time
 import unittest
 import uuid
+from unittest.mock import patch
 
 import seat_operations as seats
 import server
+from fleet_seat_result import busy
 
 
 class SeatHTTP(unittest.TestCase):
+    def test_scheduled_task_remains_a_skip_through_the_cli_and_board(self):
+        expected = busy("scheduled_task", "pro").public()
+        response = subprocess.CompletedProcess([], 1, json.dumps(expected).encode())
+        operations = seats.Operations()
+        state = dict(results=[dict(member="sample")])
+        with patch.object(seats.subprocess, "run", return_value=response):
+            operations.run({"root": self.root}, "test", (("sample",), "main"), state)
+        self.assertEqual(operations.status("test")[1]["results"],
+                         [dict(member="sample", state="done", **expected)])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -49,6 +61,9 @@ class SeatHTTP(unittest.TestCase):
                 self.assertEqual(members[0]["seat"], "main" if table["sample"].get("seat") == "main" else None)
                 seats.project(members, table, False, bindings)
                 self.assertEqual((members[0]["reseat_reason"], members[0]["can_reseat"]), ("read_only", False))
+        members = [{"key": "sample"}]
+        seats.project(members, {"sample": dict(bound, reseat_unverified=True)}, True, {"sample"})
+        self.assertIsNone(members[0]["seat"])
         legacy = {"sample": dict(vendor="claude", iterm="sample-tab", seat="main")}
         self.table.write_text(json.dumps(legacy))
         self.assertEqual(seats.execute({"root": self.root}, "sample", "pro"),

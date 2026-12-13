@@ -413,7 +413,7 @@ def verified_release(home, until, build_limit):
                     raise ValueError("发布包校验不符")
         except (OSError, ValueError, KeyError, TypeError) as error:
             raise remote.UploadFailure("bad_release") from error
-        yield copy, build, digest
+        yield copy, build, digest, host_send.public_version(data.get("version"))
 
 
 def _prepare_upload(peer, package, build, digest, request_id, opener, until, public, fingerprint, alias):
@@ -503,10 +503,10 @@ def push_line(reply):
     return f"failed:{word} {PUSH_REASONS.get(word, '对方没装上')}"
 
 
-def record(home, peer, request_id, code, preview, fingerprint="", direction="out", until=None):
+def record(home, peer, request_id, code, preview, fingerprint="", direction="out", until=None, app_version=None):
     host_send.append_peer_log(
         home, direction=direction, peer_id=peer.get("id") or "", alias=peer.get("alias") or "",
-        fingerprint=fingerprint, request_id=request_id, code=code, preview=preview, until=until)
+        fingerprint=fingerprint, request_id=request_id, code=code, preview=preview, until=until, app_version=app_version)
 
 
 def cmd_list(home, opener=ssh_tunnel):
@@ -530,7 +530,7 @@ def cmd_list(home, opener=ssh_tunnel):
             rows.append(item)
             continue
         item["online"] = True
-        item["version"] = remote.board_version(board)
+        item.update(remote.board_release(board))
         item["pairing"] = pairing_of(reply)
         rows.append(item)
     print(json.dumps(rows, ensure_ascii=False))
@@ -678,11 +678,11 @@ def cmd_push_update(home, who, opener=None, *, timed=False):
         return 1
     request_id = uuid.uuid4().hex
     public = fingerprint = ""
-    build = None
+    build = app_version = None
     deadline_code = "upload_timeout"
     failure = None
     try:
-        with verified_release(home, until, host_send.BUILD_LIMIT) as (package, build, digest):
+        with verified_release(home, until, host_send.BUILD_LIMIT) as (package, build, digest, app_version):
             public, fingerprint = _signing_key(peer.get("key_path") or "", until)
             alias = _push_alias(home)
             reply = _prepare_upload(peer, package, build, digest, request_id,
@@ -712,7 +712,7 @@ def cmd_push_update(home, who, opener=None, *, timed=False):
             return 1
     try:
         record(home, peer, request_id, line.split()[0], str(build or ""), fingerprint, direction="push",
-               until=until)
+               until=until, app_version=app_version)
     except TimeoutError:
         print("推送记录没写上（记录被占用）", file=sys.stderr)
     _push_result(line)

@@ -88,26 +88,28 @@ struct RemoteHostFormTests {
         print(code)
         sys.exit({"HOST_KEY_CHANGED": 3, "HOST_KEY_UNKNOWN": 4, "OK": 1}[code])
         """.write(to: home.appendingPathComponent("fleet-peer.py"), atomically: true, encoding: .utf8)
+        let reader = try PeerScriptGate(home)
         try """
-        import os, sys
-        from pathlib import Path
-        with (Path(os.environ["FLEET_HOME"]) / "starts").open("a") as stream:
+        import sys
+        \(PeerScriptGate.wait)
+        with (root / "starts").open("a") as stream:
             print(" ".join(sys.argv[1:]), file=stream)
         sys.stdin.read()
         """.write(to: home.appendingPathComponent("remote-board.py"), atomically: true, encoding: .utf8)
         let boards = RemoteBoards(env: env, bridge: WebBridge(env: env), defaults: defaults)
         defer { boards.stopAll() }
+        let file = home.appendingPathComponent("starts")
         func starts(_ count: Int) async throws -> [String] {
-            let until = Date().addingTimeInterval(4)
-            repeat {
-                let text = try? String(contentsOf: home.appendingPathComponent("starts"), encoding: .utf8)
-                let lines = text?.split(separator: "\n").map(String.init) ?? []
-                if lines.count >= count { return lines }
-                try await Task.sleep(for: .milliseconds(30))
-            } while Date() < until
-            return []
+            var lines: [String] = []
+            try #require(try await AppTestWait.until {
+                guard let text = try? String(contentsOf: file, encoding: .utf8) else { return false }
+                lines = text.split(separator: "\n").map(String.init)
+                return text.hasSuffix("\n") && lines.count >= count
+            })
+            return lines
         }
         boards.list()
+        try await reader.release { #expect(!FileManager.default.fileExists(atPath: file.path)) }
         #expect(try await starts(1) == ["old /test-key 9140 --ssh-port 22"])
         let form = try #require(boards.makeForm("desk"))
         #expect(form.alias.stringValue == "Desk" && form.address.stringValue == "old")

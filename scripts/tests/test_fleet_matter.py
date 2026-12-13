@@ -15,6 +15,40 @@ CLI = runpy.run_path(str(Path(__file__).resolve().parents[1] / "fleet-matter.py"
 
 
 class MemberCommands(unittest.TestCase):
+    def test_crew_cannot_ask_or_alert_but_can_track_work(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            socket = str(root / "socket")
+            tmux = root / "tmux"
+            tmux.write_text('#!/bin/sh\necho "$TMUX_PANE"\n')
+            tmux.chmod(0o700)
+            roster = {role: dict(backend="tmux", role=role) for role in ("crew", "captain", "deputy", "secretary")}
+            roster["legacy"] = dict(backend="tmux")
+            (root / "fleet-table.json").write_text(json.dumps(roster))
+
+            def run(member, *args):
+                env = dict(os.environ, FLEET_HOME=tmp, FLEET_TABLE=str(root / "fleet-table.json"),
+                           TMUX=socket + ",1,0", TMUX_PANE=member, FLEET_TMUX_SOCKET=socket,
+                           FLEET_TMUX=str(tmux), FLEET_MEMBER_KEY="captain")
+                return subprocess.run([sys.executable, CLI["__file__"], *args], env=env, capture_output=True, text=True)
+
+            for command in (["ask", "核哪批"], ["提题", "核哪批", "--private", "--option", "甲"],
+                            ["alert", "到期"], ["提醒", "到期"]):
+                result = run("crew", *command)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stderr.strip(), "舰员不提题，写请示交舰长")
+            self.assertFalse((root / "matters").exists())
+            self.assertFalse((root / "away-card").exists())
+            self.assertEqual(run("crew", "item", "核量", "--id", "stock").returncode, 0)
+            self.assertEqual(run("crew", "update", "stock", "--next", "复点").returncode, 0)
+            rows = (root / "matters/crew.jsonl").read_text().splitlines()
+            self.assertEqual(json.loads(rows[-1])["next"], "复点")
+            for role in ("captain", "deputy", "secretary", "legacy"):
+                for kind in ("ask", "alert"):
+                    result = run(role, kind, "核量", "--id", kind)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout)["member"], role)
+
     def test_member_can_update_then_close_only_own_item(self):
         with TemporaryDirectory() as tmp:
             folder = Path(tmp)

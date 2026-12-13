@@ -16,9 +16,11 @@ import os
 import re
 import stat
 import secrets
+import shlex
 import sys
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -51,6 +53,7 @@ from sessions import agents
 from sessions.handoff_target import binding, shares_terminal
 from sessions.member_transcript import (
     DELIVERABLE_BACKENDS,
+    catalog,
     full_iterm_id,
     supports_handoff,
     transcript_vendor,
@@ -63,6 +66,7 @@ DONE_TOKEN = 'TAKEOVER-DONE'
 CARD_GUIDE = os.path.join(HERE, '交接卡写法.md')
 
 LEGACY_OWNER = 'ctxsteward2'
+LEGACY_PID_STALE = LEGACY_OWNER + '-pid-stale'
 LEGACY_FRESH_SECONDS = 180
 FULL_YIELD_LEGACY = '另一位交接管家在管'
 FULL_YIELD_SCOPE = '开关只接非 Claude'
@@ -160,6 +164,14 @@ def inflight_substantial(manual):
     return compact not in ('', '无', '没有', '暂无')
 
 
+@dataclass(frozen=True)
+class LegacyStatus:
+    fresh: bool
+    reason: str
+    recent: bool = False
+    missing_pid: bool = False
+
+
 class UniversalSteward:
     """Per-member context handoff state machine supporting any deliverable terminal & CLI."""
 
@@ -201,7 +213,6 @@ class UniversalSteward:
         # The scope is read again on every pass so a withdrawn switch stops management at once.
         self.scope_reader = scope_reader or fleet_features.steward_scope
         self.roster_rebind = roster_rebind or session_binding.rebind
-        self._yielded = {}
         self.reset = reset
         self.screen_reader = screen_reader or clear_proof.screen_reader
         self.view = None
@@ -313,22 +324,54 @@ class UniversalSteward:
             return {}
 
     def legacy_state(self):
-        """(fresh, reason) for the other steward. A missing, damaged or incomplete status counts as fresh."""
+        status = self._legacy_status()
+        return status.fresh, status.reason
+
+    def _legacy_process_matches(self, pid, heartbeat):
+        """只用本轮终端快照，核对入口文件和心跳时进程是否已启动。"""
+        proc = getattr(self.view, 'by_pid', {}).get(pid)
+        if proc is None or not isinstance(getattr(proc, 'cmd', None), str):
+            return False
+        try:
+            if catalog._local_lstart(proc.started) > heartbeat:
+                return False
+            args = shlex.split(proc.cmd)
+        except (AttributeError, OSError, OverflowError, TypeError, ValueError):
+            return False
+        if not args or '--dry-run' in args:
+            return False
+        if re.fullmatch(r'python(?:\d+(?:\.\d+)*)?', Path(args[0]).name.lower()):
+            args = args[1:]
+            while args and args[0] in ('-B', '-u', '-I', '-O'):
+                args = args[1:]
+        name = Path(args[0]).name if args else ''
+        stem, _, suffix = name.partition('.')
+        return name == LEGACY_OWNER or (stem in ('steward2', LEGACY_OWNER) and suffix == 'py')
+
+    def _legacy_status(self):
+        """A slow tick can outlast both timeouts. A live owner still holds its seats."""
         if not os.path.isfile(self.legacy_status_path):
-            return True, LEGACY_OWNER + '-status-missing'
+            return LegacyStatus(True, LEGACY_OWNER + '-status-missing')
         data = read_json(self.legacy_status_path)
         if not isinstance(data, dict):
-            return True, LEGACY_OWNER + '-status-unreadable'
+            return LegacyStatus(True, LEGACY_OWNER + '-status-unreadable')
         heartbeat, mode = data.get('heartbeat'), data.get('mode')
         if type(heartbeat) not in (int, float) or not math.isfinite(heartbeat):
-            return True, LEGACY_OWNER + '-heartbeat-missing'
+            return LegacyStatus(True, LEGACY_OWNER + '-heartbeat-missing')
         if not isinstance(mode, str) or not mode:
-            return True, LEGACY_OWNER + '-mode-missing'
+            return LegacyStatus(True, LEGACY_OWNER + '-mode-missing')
         if mode != 'live':
-            return False, LEGACY_OWNER + '-mode-' + mode
-        if self.now() - heartbeat >= LEGACY_FRESH_SECONDS:
-            return False, LEGACY_OWNER + '-heartbeat-stale'
-        return True, LEGACY_OWNER + '-live'
+            return LegacyStatus(False, LEGACY_OWNER + '-mode-' + mode)
+        age = self.now() - heartbeat
+        pid = data.get('pid')
+        has_pid = type(pid) is int and pid > 0
+        if age < LEGACY_FRESH_SECONDS:
+            return LegacyStatus(True, LEGACY_OWNER + '-live')
+        if has_pid and self._legacy_process_matches(pid, heartbeat):
+            reason = LEGACY_PID_STALE if age > self.t['legacy_hold'] else LEGACY_OWNER + '-live'
+            return LegacyStatus(True, reason)
+        return LegacyStatus(False, LEGACY_OWNER + '-heartbeat-stale',
+                            recent=age <= self.t['legacy_hold'], missing_pid=not has_pid)
 
     @staticmethod
     def yield_reason(scope, legacy_fresh, legacy_reason, agent):
@@ -340,18 +383,17 @@ class UniversalSteward:
                 return 'scope-non-claude-only'
         return None
 
-    def _set_yield(self, key, reason, row=None, vendor=None, live=None):
+    def _set_yield(self, key, reason, previous, st, row, vendor, live):
         """Record a yielded member once per reason change; drop any half-finished cycle it owned."""
-        if self._yielded.get(key) == reason:
-            return
-        self._yielded[key] = reason
-        st = self.load_state(key)
         if st['phase'] != 'IDLE':
             self.log(key, 'YIELD_ABORT', phase=st['phase'], reason=reason)
             self._cancel_yielded_handoff(key, row, vendor, live, st)
+            if vendor == 'claude' and reason.startswith(LEGACY_OWNER):
+                st['legacy_yield'] = {'session': st.get('session_id'), 'reason': reason}
             self.to_idle(key, st, st.get('session_id') or '', guard=self.t['retrigger_guard'])
             self.save_state(key, st)
-        self.log(key, 'YIELD', reason=reason)
+        if previous != reason:
+            self.log(key, 'YIELD', reason=reason)
 
     def _cancel_yielded_handoff(self, key, row, vendor, live, st):
         """A notice already went out. Tell the member this round will not clear, then yield."""
@@ -375,27 +417,18 @@ class UniversalSteward:
         self.log(key, 'YIELD_CANCEL', phase=st['phase'])
 
     def _legacy_blocks_new_notice(self, vendor):
-        """Claude seats whose ctxsteward2 heartbeat was written within legacy_hold stay unnotified.
-
-        The other steward is "live" only while its heartbeat is under 180 seconds, and it
-        stamps that heartbeat after the whole tick. A slow tick therefore looks dead for
-        a few seconds and then alive again. Notifying in that gap is what leaves the
-        member waiting. A heartbeat still inside the hold window means it was fresh
-        recently, so this seat is still the other steward's.
-        """
+        """Recheck ownership at delivery, even if the pass began with a stale heartbeat."""
         if vendor != 'claude':
             return False
-        data = read_json(self.legacy_status_path)
-        if not isinstance(data, dict) or data.get('mode') != 'live':
-            return False
-        heartbeat = data.get('heartbeat')
-        if type(heartbeat) not in (int, float) or not math.isfinite(heartbeat):
-            return False
-        return self.now() - heartbeat <= self.t['legacy_hold']
+        status = self._legacy_status()
+        return status.fresh or status.recent
 
-    def _clear_yield(self, key):
-        if self._yielded.pop(key, None) is not None:
-            self.log(key, 'RESUME')
+    def _resume(self, key, previous, st, vendor):
+        if vendor == 'claude':
+            st.pop('legacy_yield', None)
+            st['guard_until'] = max(st.get('guard_until', 0), self.now() + self.t['legacy_hold'])
+            self.save_state(key, st)
+        self.log(key, 'RESUME', reason=previous)
 
     def _sync_roster(self, key, row, new_sid, info, st, cyc):
         """Follow the observed new session in fleet-table.json under the roster lock."""
@@ -457,7 +490,16 @@ class UniversalSteward:
         snapshot = getattr(self.transcript, 'handoff_snapshot', None)
         terminals = {k: r for k, r in rows.items() if r.get('backend') in ('iterm', 'tmux')}
         self.view = snapshot(terminals) if snapshot and terminals else None
-        legacy_fresh, legacy_reason = self.legacy_state()
+        legacy = self._legacy_status()
+        if legacy.reason == LEGACY_PID_STALE:
+            self.alert(LEGACY_OWNER, 'LEGACY_PID_STALE', '旧管家进程仍在，但心跳已超时，Claude 座位继续让路')
+        else:
+            self.resolve(LEGACY_OWNER, 'LEGACY_PID_STALE')
+        # Restore the previous pass under tick.lock, including across board restarts.
+        last_status = read_json(os.path.join(self.data, 'status.json'))
+        previous_yields = last_status.get('yielded') if isinstance(last_status, dict) else None
+        if not isinstance(previous_yields, dict):
+            previous_yields = {}
         cycles = {key: self.load_state(key) for key in rows}
         observations = {}
         shared_ttys = set()
@@ -493,14 +535,25 @@ class UniversalSteward:
                 continue
             if not transport and st['phase'] != 'IDLE' and st.get('cycle'):
                 vendor = st['cycle'].get('vendor') or vendor
-            reason = self.yield_reason(scope, legacy_fresh, legacy_reason, vendor)
+            previous = previous_yields.get(key)
+            reason = self.yield_reason(scope, legacy.fresh, legacy.reason, vendor)
             if row.get('role') == 'secretary':
                 reason = 'secretary-first-stage'
+            if not reason and vendor == 'claude':
+                conflict = st.get('legacy_yield') or {}
+                previous = previous or conflict.get('reason')
+                if conflict and legacy.missing_pid:
+                    sid = session_id_of(record[0], record[1], row, record[2:]) if record else None
+                    if not sid or sid == conflict.get('session'):
+                        reason = LEGACY_OWNER + '-release-unconfirmed'
+                if not reason and previous and legacy.recent:
+                    reason = LEGACY_OWNER + '-heartbeat-hold'
             if reason:
                 yielded[key] = reason
-                self._set_yield(key, reason, row, vendor, live)
+                self._set_yield(key, reason, previous, st, row, vendor, live)
                 continue
-            self._clear_yield(key)
+            if previous:
+                self._resume(key, previous, st, vendor)
             enabled = row.get('auto_handoff') is True
             usage = {}
             if enabled and record:
@@ -508,13 +561,27 @@ class UniversalSteward:
                 vendor = agents.effective_vendor(usage.get('vendor') or vendor, model=usage.get('model'),
                                                  argv=live.get('argv'))
             swap = bool(roster and vendor != roster and (transport or (st.get('cycle') or {}).get('swap_mode')))
-            threshold = resolve_threshold(row, raw_table, vendor=vendor, model=usage.get('model'), window=usage.get('window'))
             tokens, window = usage.get('used'), usage.get('window')
+            unknown = bool(enabled and record and vendor == 'claude' and not window)
+            conflict = usage.get('window_conflict') is True
+            threshold = {} if conflict else resolve_threshold(
+                row, raw_table, vendor=vendor, model=usage.get('model'), window=window, window_unknown=unknown)
             percent = agents.context_percentage(tokens, window)
             info = dict(key=key, backend=row.get('backend'), role=row.get('role') or 'crew', auto_handoff=enabled,
                         vendor=vendor, roster_vendor=roster, swap_mode=swap, own_line=own_line(row, vendor=vendor),
                         threshold=threshold, used_percentage=percent, tokens=tokens,
                         window=window, estimated=enabled and (percent is None or usage.get('estimated') is True))
+            if unknown:
+                info['window_unknown'] = True
+                if conflict:
+                    info['window_conflict'] = True
+                event = 'WINDOW_CONFLICT' if conflict else 'WINDOW_UNKNOWN'
+                sid = session_id_of(record[0], record[1], row, record[2:])
+                if st.get('window_warning') != [event, sid]:
+                    self.log(key, event)
+                    st['window_warning'] = [event, sid]
+            elif window:
+                st.pop('window_warning', None)
             if row.get('backend') == 'iterm' and full_iterm_id(row.get('iterm')):
                 info['iterm'] = full_iterm_id(row['iterm'])
             targets[key] = info
@@ -526,6 +593,7 @@ class UniversalSteward:
             working = dict(row, _handoff_live=live, _handoff_vendor=vendor, _handoff_swap=swap,
                            _handoff_roster=roster, _handoff_sessions=observed.get('sessions', []),
                            _handoff_data_dir=self.data, _handoff_record=record,
+                           _handoff_resumed=bool(previous) and vendor == 'claude',
                            _handoff_shared_ttys=shared_ttys)
             working['_handoff_measured_tokens'] = usage.get('measured_tokens', None if info['estimated'] else info['tokens'])
             successor = (st.get('cycle') or {}).get('successor') or {}
@@ -550,12 +618,13 @@ class UniversalSteward:
             'pid': os.getpid(),
             'mode': 'universal',
             'scope': scope,
-            'legacy': {'fresh': legacy_fresh, 'reason': legacy_reason},
+            'legacy': {'fresh': legacy.fresh, 'reason': legacy.reason},
             'yielded': yielded,
             'targets': self.status,
         }
         if yielded and not self.status:
-            status['yielding'] = FULL_YIELD_LEGACY if legacy_fresh else FULL_YIELD_SCOPE
+            status['yielding'] = FULL_YIELD_LEGACY if any(
+                reason.startswith(LEGACY_OWNER) for reason in yielded.values()) else FULL_YIELD_SCOPE
         atomic_write(os.path.join(self.data, 'status.json'), status)
         return active
 
@@ -572,6 +641,8 @@ class UniversalSteward:
         transport, path, *extra = record
         sid = session_id_of(transport, path, row, extra)
         if self.usage_reader is read_usage:
+            if vendor == 'claude':
+                return self.usage_reader(vendor, path, session=sid, row=row, argv=live.get('argv'))
             member = None
             if vendor == 'cursor-agent' and live.get('cwd'):
                 member = Path(live['cwd']).name
@@ -691,6 +762,7 @@ class UniversalSteward:
         transport, path, *extra = record
         sid = session_id_of(transport, path, row, extra)
         session = sid
+        adoption_guard = self.t['retrigger_guard'] if vendor == 'claude' else 0
 
         if st['phase'] == 'IDLE':
             if self._pending_agy_notice(st) and sid == cyc.get('old_session'):
@@ -713,7 +785,7 @@ class UniversalSteward:
                                            'observed': sid}
                     return
                 self.resolve(key, 'EXTERNAL_SESSION')
-                self.to_idle(key, st, sid)
+                self.to_idle(key, st, sid, guard=adoption_guard)
             st['session_id'] = sid
         elif st['phase'] == 'READY' and cyc.get('clear_sent_at'):
             if sid != cyc.get('old_session') or (vendor == 'claude' and self._measured_drop(
@@ -736,7 +808,7 @@ class UniversalSteward:
             self.log(key, 'EXTERNAL_SESSION_CHANGE', phase=st['phase'], old=previous[:8], new=sid[:8], outcome=outcome)
             if outcome == 'moved':
                 self.resolve(key, 'EXTERNAL_SESSION')
-                self.to_idle(key, st, sid)
+                self.to_idle(key, st, sid, guard=adoption_guard)
             else:
                 st['external_hold'] = {'registered': self._table_session(key) or row.get('agent_session'),
                                        'observed': sid}
@@ -762,10 +834,13 @@ class UniversalSteward:
 
         phase = st['phase']
         cooling = now < st.get('cooldown_until', 0)
-        fired = self._trigger(threshold, percent, tokens, estimated=info['estimated'])
+        trigger_tokens = row['_handoff_measured_tokens'] if vendor == 'claude' else tokens
+        fired = self._trigger(threshold, percent, trigger_tokens, estimated=info['estimated'])
         info['would_trigger'] = bool(fired)
 
         if phase == 'IDLE':
+            if row.get('_handoff_resumed') or (vendor == 'claude' and now < st.get('guard_until', 0)):
+                return
             if cyc.get('send_attempts', {}).get('notify'):
                 self._do_notify(key, row, vendor, path, session, sid, percent, tokens, st,
                                 fired if not cooling else None)
@@ -839,8 +914,6 @@ class UniversalSteward:
             return
         if not fired:
             return
-        if self._legacy_blocks_new_notice(vendor):
-            return
         card = self.card_path(sid)
         messages = self.messages_reader(agents.transport_vendor(vendor), path, session=session)
         cyc = prior or {
@@ -872,7 +945,7 @@ class UniversalSteward:
         )
         if not self._can_send(key, row, st, sid):
             return
-        if self._hold_pending_ctx(key, row, st):
+        if self._hold_pending_ctx(key, row, st) or self._legacy_blocks_new_notice(vendor):
             return
         st['cycle'] = cyc
         cyc['tokens_at_notify'] = tokens

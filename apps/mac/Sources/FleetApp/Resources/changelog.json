@@ -1,6 +1,70 @@
 {
   "entries": [
     {
+      "build": 2224,
+      "zh": [
+        "关于窗口、更新提示和更新日志都能看到版本号和构建号。下载的安装包和更新包也带这两个号码。",
+        "设置里可以配各家 API：钥匙和额度按档存在本机，计费转发用账本开关管；新建成员、派单、启动时都会核对钥匙和转发，用到上限会拦下，账期里能看到在途和超额。",
+        "从终端给 Gemini 桌面版发话时，遇到权限问题不再直接失败，会先排队、由看板代投，发出后能查回执；同一句话不会重复投。",
+        "主窗口成员清单更好认：等确认显示紫色、已退出红色、卡住琥珀色；各线摘要只列有数的项；事项的状态和期限挪到标题旁；待定题的次要操作并排放。"
+      ],
+      "en": [
+        "The About window, update prompts and release notes now show the version and build number. Installer and update filenames include both numbers.",
+        "Settings can now hold API keys and quotas per profile on this Mac, with a ledger switch for billed forwarding; adding members, dispatching and launching all check the key and forwarding, requests stop at the limit, and the billing period shows in-flight and over-limit usage.",
+        "Sending to the Gemini desktop app from a terminal no longer fails on permission errors: the message is queued and delivered by the board, its receipt can be checked afterwards, and the same message is never delivered twice.",
+        "The member list in the main window is easier to read: awaiting confirmation is purple, exited is red, stuck is amber; line summaries list only non-zero items; matter status and due date sit next to the title; secondary actions on pending questions are side by side."
+      ]
+    },
+    {
+      "build": 2186,
+      "zh": [
+        "发话后能看清送到哪一步：聊天气泡和纸飞机分四档显示「排队」「已写入」「未确认」「已送达」，靠读屏确认的会标出来；排队没送出去会提示「没送到，点重发」，不再一直显示排队。",
+        "聊天室发给舰长的话不会再被标成【转述】；聊天室里迟到被拒的旧话会连同原因一起退回给你，不再挂着错的绿色「已送达」；带附件的话被退回后重发也走对通道。",
+        "给 Codex 舰员发话的送达确认更准：拿不准就标「未确认」，不会把以前的消息或看不见的内容当成这次已送达。",
+        "用带前缀命令启动的 Codex 舰员，重启后能续回原来的会话；参数对不上就不报「已续上」。",
+        "在 iTerm 里给 Claude 换座更稳：看清底部输入框才按键，拿不准就标「待核实」，不再报假成功。",
+        "清会话前的交接通知不再发了又撤：按 Claude 实际型号算上下文窗口。",
+        "读成员聊天记录遇到意外错误时会留下诊断，方便排查。"
+      ],
+      "en": [
+        "You can now see how far a message got: chat bubbles and the paper plane show four stages (Queued, Written, Unconfirmed, Delivered), with screen-read confirmations marked; a queued message that fails now says \"Not sent, tap to resend\" instead of staying queued.",
+        "Messages you send to captains from the chat room are no longer labeled as relayed; an old chat-room message rejected late now comes back to you with the reason instead of keeping a wrong green \"Delivered\"; a returned message with attachments is resent through the right channel.",
+        "Delivery confirmation for Codex crew is more accurate: when unsure it shows \"Unconfirmed\", and earlier messages or hidden content are no longer taken as this message being delivered.",
+        "Codex crew started with a command prefix now resume their original session after a restart; if the arguments don't match, it no longer reports a successful resume.",
+        "Reseating Claude in iTerm is more reliable: keys are sent only after the input box at the bottom is confirmed, and uncertain cases are marked \"To verify\" instead of reporting success.",
+        "The handoff notice before a session reset no longer appears and then disappears: the context window is now based on the actual Claude model.",
+        "Unexpected errors while reading a member's chat history now leave a diagnostic for troubleshooting."
+      ]
+    },
+    {
+      "build": 2084,
+      "zh": [
+        "认得新版 Codex（0.177）：给 Codex 舰员发话、判断它空不空闲、清会话后读会话号都恢复正常；没配电脑操作服务的机器开 Codex 舰员也不再报错。",
+        "舰员不能再直接向你提题或发提醒，要写成请示交给它的舰长；你答复舰员以前提的题，只送给它的直属上级。",
+        "打开 agy 舰员时，窗口不再一片空白。",
+        "Gemini 桌面版后台发话修了几处真机才露出来的毛病：窗口名前面带「Gemini - 」也能认出是绑定的那个对话；排着队的话由看板每 30 秒自己去发，不用开着成员页；Gemini 窗口被藏起来时先排着，2 分钟后再试。",
+        "Starfix 没有辅助功能权限时，成员页 Gemini 那行会写「发话受阻」并说明原因，排着的话直接报发不出去，不再干等。",
+        "浮动输入框发话被拒时的提示（聊天室没开、这句太长）会一直留着，直到你再打字或切人，不会一刷新就不见。"
+      ],
+      "en": [
+        "Supports the new Codex (0.177): sending messages to Codex crew, detecting when they are idle and reading the session id after a reset work again, and opening a Codex crew member no longer fails on machines without the computer-use service configured.",
+        "Crew members can no longer raise questions or alerts to you directly; they write a request to their captain instead, and your answers to questions crew raised earlier go only to their direct lead.",
+        "Opening an agy crew member no longer shows a blank window.",
+        "Fixed several issues with sending messages to the Gemini desktop app in the background that only showed up on a real machine: a window title starting with \"Gemini - \" now matches the bound chat; queued messages are sent by the board every 30 seconds without the member page being open; when the Gemini window is hidden, messages stay queued and are retried after 2 minutes.",
+        "When Starfix lacks Accessibility permission, the Gemini row on the member page now shows \"Can't send\" with the reason, and queued messages are reported as failed instead of waiting indefinitely.",
+        "When a message from the floating input is rejected (chat room off, or too long), the notice now stays until you type again or switch members, instead of disappearing on the next refresh."
+      ]
+    },
+    {
+      "build": 2052,
+      "zh": [
+        "修好聊天记录有时整队都读不出来的问题：某个 agy 成员正在写记录时，现在会稍等一下再读；真读不了也只有它自己显示「暂时不可读」，别的成员照常显示。"
+      ],
+      "en": [
+        "Fixed chat history sometimes failing to load for every member: when an agy member is writing its records, Starfix now waits briefly and retries, and if it still cannot read, only that member shows as temporarily unreadable while the others load normally."
+      ]
+    },
+    {
       "build": 2048,
       "zh": [
         "新建 OpenCode 成员时可以选五个档：Google Ultra、Gemini API、OpenAI API、两个 Claude API。每档型号固定、用自己的数据目录、不自动交接，跑的是单独装的 OpenCode 2.5.1，原来那份 OpenCode 和 MiniMax 那一路照旧。",

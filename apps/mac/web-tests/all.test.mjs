@@ -26,6 +26,7 @@ const files = [
   './dock.test.mjs',
   './dock-rail.test.mjs',
   './rail-status.test.mjs',
+  './live-hint.test.mjs',
   './rail-width.test.mjs',
   './model-label.test.mjs',
   './rail-order.test.mjs',
@@ -46,6 +47,7 @@ const files = [
   './paper-plane-tip.test.mjs',
   './paper-plane-i18n.test.mjs',
   './paper-plane-orbit.test.mjs',
+  './send-confirm.test.mjs',
   './recall-i18n.test.mjs',
   './pendingcopy.test.mjs',
   './live-pull.test.mjs',
@@ -80,6 +82,7 @@ const files = [
   './owner-room-props.test.mjs',
   './topbar-fit.test.mjs',
   './room-bubble.test.mjs',
+  './browser-script.test.mjs',
   './composer-queue.test.mjs',
 ];
 

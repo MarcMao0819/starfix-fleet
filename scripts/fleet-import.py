@@ -26,7 +26,7 @@ from lib import isolation_guard
 import fleet_features
 import vendor_label
 from fleet_roster import ROLES, agent_workers, command_vendor
-from lib.codex_config import COMPUTER_USE_MCP_DISABLED, PLUGIN_ENABLED
+from lib.codex_config import desktop_override
 from lib.kill_audit import check_kill_audit_writable, record_iterm_close, record_tmux_stop, tmux_stop_targets
 from sessions import codex_desktop as desktop, desktops
 
@@ -423,7 +423,7 @@ def codex_import_options(args):
             width = 1 if equals else 2
             value = value if equals else args[index + 1] if index + 1 < len(args) else ""
             if flag in ("-c", "--config"):
-                keep = value == COMPUTER_USE_MCP_DISABLED or PLUGIN_ENABLED.fullmatch(value)
+                keep = desktop_override(value)
             else:
                 keep = value == "glm"
             (retained if keep else remaining).extend(args[index:index + width])
@@ -991,7 +991,7 @@ def demo_agent(launch):
         Path(launch[1]).resolve() == SCRIPTS / "tmux/demo-agent.py")
 
 
-def session_processes(processes, row, ignore_pid=None):
+def session_processes(processes, row, ignore_pid=None, *, foreign=()):
     if row.get("record_path"):
         activity = catalog.Activity(processes)
         known = activity.holders(row)
@@ -1001,7 +1001,7 @@ def session_processes(processes, row, ignore_pid=None):
             known = [(proc, cwd) for proc, cwd in known
                      if Path(proc.executable).name != "tmux" or
                      row["record_path"] in activity.files.get(proc.pid, (None, []))[1]]
-        assert_session_visible(row, activity, known, ignore_pid)
+        assert_session_visible(row, activity, known, ignore_pid, foreign=foreign)
         return [proc for proc, _ in known if proc.pid != ignore_pid]
     matching = []
     demo = demo_agent(row["launch"])
@@ -1020,11 +1020,12 @@ def session_processes(processes, row, ignore_pid=None):
     return matching
 
 
-def assert_session_visible(row, activity, holders, ignore_pid=None):
+def assert_session_visible(row, activity, holders, ignore_pid=None, *, foreign=()):
     # An agent in the same directory with an unidentified session may be this one.
+    # 仅豁免同一个进程实例，终端、父进程或启动时间发生变化就不再匹配。
     known = {proc.pid for proc, _ in holders}
     for proc in activity.by_pid.values():
-        if proc.pid in known or proc.pid == ignore_pid:
+        if proc.pid in known or proc.pid == ignore_pid or proc in foreign:
             continue
         vendor, _, args = agent_args(proc)
         if vendor != row["vendor"] or explicit_session(vendor, args):

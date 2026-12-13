@@ -659,7 +659,10 @@
     docTrigger = null;
   }
 
-  function deliveryBadgeText(status, lang, tracked) {
+  function deliveryBadgeText(status, lang, tracked, item) {
+    const staged = item && F.deliveryStageApplies(status)
+      && window.MemberChat.stageNote(item.deliveryStage, item.deliveryEvidence, item.deliveryQueue);
+    if (staged) return F.tr(staged, lang);
     return F.tr(window.MemberChat.deliveryNote(status, tracked), lang);
   }
 
@@ -682,7 +685,7 @@
       'send-now-unconfirmed': '未确认插话结果，请查看对话',
       'queue-changed': '队列或窗口已变化，未插话',
     };
-    const note = labels[state] ? F.tr(labels[state], lang) : deliveryBadgeText(status, lang, tracked);
+    const note = labels[state] ? F.tr(labels[state], lang) : deliveryBadgeText(status, lang, tracked, item);
     const retryable = canRetry(item);
     if (status === 'queue-failed' && tracked && item.recipientKey && retryActions.used(item)) {
       node.textContent = F.tr('没送到，已重发', lang);
@@ -710,7 +713,8 @@
       receipt.textContent = note;
       node.replaceChildren(receipt);
     } else node.textContent = note;
-    node.title = status === 'pending-local' ? F.tr('这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回', lang) : '';
+    const staged = status === 'pending-local' && item && window.MemberChat.stageNote(item.deliveryStage, item.deliveryEvidence, item.deliveryQueue);
+    node.title = !staged && status === 'pending-local' ? F.tr('这句话还在你这台电脑上排着，没打进对方窗口；对方一空下来会自动送，也可以撤回', lang) : '';
     if (!state) { delete node.dataset.queueId; return; }
     node.dataset.queueId = id;
     node.dataset.queueLang = lang;
@@ -755,6 +759,7 @@
     return [
       lang, item.id || '', item.ref || '', item.from || '', item.kind || '',
       item.label || '', timeStr, item.text || '', item.deliveryStatus || '', qid, qState, item.recipientKey || '', retryActions.used(item), canRetry(item),
+      item.deliveryStage || '', item.deliveryEvidence || '', item.deliveryQueue || '',
       item.sealed ? 1 : 0, item.doc ? (item.doc.path || item.doc.heading || 1) : 0,
     ].join('\0');
   }
@@ -793,17 +798,34 @@
 
   function bindComposerReceipt(node, id, key, text) {
     window.FleetComposerPair?.receipt(node, id);
+    delete node.feedReceipt;
     Object.assign(node.dataset, { receipt: id, nativeStatus: 'sending', recipientKey: key });
     node.receiptText = text;
     node.classList.remove('busy');
   }
 
-  function paintComposerReceipt(node, status, id, key, lang, text) {
+  function receiptRank(item) {
+    if (item.deliveryStage === 'queued') return item.deliveryQueue === 'deferred' ? 1 : 2;
+    switch (item.deliveryStage || item.boardStatus || item.deliveryStatus) {
+      case 'pending-local': case 'queued-local': return 1;
+      case 'queued': case 'queued-wait': case 'desktop-queued': return 2;
+      case 'written': return 3;
+      case 'unconfirmed': return 4;
+      case 'delivered': case 'desktop-delivered': return 5;
+      default: return 0;
+    }
+  }
+
+  function paintComposerReceipt(node, status, id, key, lang, text, feed = node.feedReceipt) {
     window.FleetComposerPair?.receipt(node, id);
     const item = deliveryRows.find(r => r.deliveryId === id && r.recipientKey === key);
     const fallback = { deliveryId: id, recipientKey: key, originalText: text, deliveryStatus: status };
     if (status === 'queued-local') fallback.deliveryStatus = 'pending-local';
-    paintDeliveryNote(node, status, id, lang, item?.boardStatus ? item : fallback);
+    // 事件和看板可能先后到达。同档保留看板，失败、撤回等状态也由看板定。
+    const board = item?.boardStatus ? item : null;
+    const useFeed = feed && feed.deliveryId === id && feed.recipientKey === key && F.deliveryStageApplies(status)
+      && (!board || (F.deliveryStageApplies(board.boardStatus) && receiptRank(feed) > receiptRank(board)));
+    paintDeliveryNote(node, status, id, lang, useFeed ? feed : board || fallback);
   }
 
   function paintBubbleFooter(el, item, lang) {
@@ -1261,7 +1283,13 @@
     input, well: input.closest('.composer-well'), post: F.postNative, lang: () => F.state.lang, onChange,
   });
   const sayTray = trayOf(sayInput, () => syncSend(sayInput, sendBtn, sayTray));
-  const memberTray = trayOf(memberInput, () => {
+  let memberRevision = 0, memberFilesSaving = false;
+  const memberTray = trayOf(memberInput, edited => {
+    memberRevision++;
+    if (edited && boundMember && !supplement) memberDraftEdited();
+    const saving = memberTray.saving();
+    if (memberFilesSaving && !saving) paintMemberNote(memberSession.snapshot(), F.state.lang);
+    memberFilesSaving = saving;
     syncSend(memberInput, memberSend, memberTray);
     markDraft(rowForKey(boundMember));
     dock.roster();
@@ -1316,6 +1344,7 @@
     if (supplement && !supplement.request && key !== supplement.row.member) finishSupplement(false, true, true);
     if (boundMember && !supplement) drafts.capture(boundMember, memberInput);
     boundMember = key;
+    memberRevision++;
     memberNote.textContent = '';
     if (key) showDraft(key, memberInput, memberTray, memberInput.ownerDocument === document);
     else {
@@ -1371,9 +1400,10 @@
     if (key) markDraft(rowForKey(key));
   }
 
+  const savingNote = () => F.tr('图片还在存，存好再发', F.state.lang);
   const stillSaving = (tray) => {
     if (!tray.saving()) return false;
-    const note = F.tr('图片还在存，存好再发', F.state.lang);
+    const note = savingNote();
     if (tray === memberTray) memberNote.textContent = note;
     else sayNote.textContent = note;
     return true;
@@ -1894,7 +1924,9 @@
     }
     if (outcome.matched) {
       releaseHeld(outcome.draft?.text || outcome.text, status);
-      if(outcome.key===boundMember)window.FleetModules?.delivery?.(memberInput,status);
+      if (outcome.key === boundMember && memberSession.snapshot().noteId === id) {
+        window.FleetModules?.delivery?.(memberInput, status);
+      }
       if (status === 'queued') queueActions.add(id, queuedFor, outcome.text);
       if (outcome.draft) settleDraft(outcome.origin ?? outcome.key, outcome.draft, Boolean(outcome.restore));
       paintMember();
@@ -2034,6 +2066,24 @@
     if (el && el.hidden !== next) el.hidden = next;
   }
 
+  function paintMemberNote(snap, lang) {
+    if (!memberTray.saving()) {
+      if (snap.feedReceipt) memberNote.feedReceipt = snap.feedReceipt;
+      else delete memberNote.feedReceipt;
+      if (snap.noteStatus) {
+        paintComposerReceipt(memberNote, snap.noteStatus, snap.noteId, snap.key, lang, snap.noteText);
+      } else {
+        setText(memberNote, snap.roomNotice);
+        memberNote.title = '';
+        delete memberNote.dataset.queueId;
+        delete memberNote.dataset.deliveryStatus;
+      }
+    }
+    const accepted = window.MemberChat.accepted(memberNote.dataset.deliveryStatus);
+    const nextNoteClass = accepted ? 'note ok' : (snap.noteStatus && snap.noteStatus !== 'sending' ? 'note busy' : 'note');
+    if (memberNote.className !== nextNoteClass) memberNote.className = nextNoteClass;
+  }
+
   function paintMember() {
     const lang = F.state.lang;
     const snap = memberSession.snapshot();
@@ -2046,6 +2096,7 @@
     memberContent.classList.toggle('show-owner-room', inRoom);
     ownerRoomDesktop?.classList.toggle('show-owner-room', inRoom);
     if (inRoom !== Boolean(wasInRoom)) {
+      memberRevision++;
       livePull?.kick();
     }
     seats?.member(chatting ? snap.key : '');
@@ -2143,13 +2194,7 @@
       ? F.tr('这轮做完再给他', lang)
       : (readOnly ? '' : F.tr('回车发送 · Shift+回车换行', lang));
     setText(memberHint, nextHint);
-    if (!memberTray.saving()) {
-      if (snap.noteStatus) paintComposerReceipt(memberNote, snap.noteStatus, snap.noteId, snap.key, lang, snap.noteText);
-      else { setText(memberNote, ''); delete memberNote.dataset.queueId; delete memberNote.dataset.deliveryStatus; }
-    }
-    const accepted = window.MemberChat.accepted(memberNote.dataset.deliveryStatus);
-    const nextNoteClass = accepted ? 'note ok' : (snap.noteStatus && snap.noteStatus !== 'sending' ? 'note busy' : 'note');
-    if (memberNote.className !== nextNoteClass) memberNote.className = nextNoteClass;
+    paintMemberNote(snap, lang);
     const hasChat = snap.hasMessages || (chatting && (liveStore.slot(snap.key).pending.length > 0
       || memberDeliveries(snap.key).some(r => ['queue-failed', 'pending-local', 'queued', 'queued-wait'].includes(r.deliveryStatus))));
     const showEmpty = chatting && !inRoom && !hasChat;
@@ -2745,6 +2790,36 @@
   function releaseHeld(text, status) {
     if (text && window.MemberChat.accepted(status)) heldSends.delete(text);
   }
+  function memberChannel() {
+    return ownerRoom?.open ? 'room' : 'conversation';
+  }
+
+  function startMemberRoom(key, id, message) {
+    memberSession.startRoom(key, id, message);
+    // 浮窗收件人位置另有短暂的送达字样，也要结束上一次提示。
+    if (boundMember === key) window.FleetModules?.delivery?.(memberInput, '');
+  }
+
+  function rejectMemberSend(message) {
+    if (!boundMember) return;
+    startMemberRoom(boundMember, '', message);
+    paintMember();
+  }
+
+  function bindMemberSend(button, submit) {
+    window.FleetDrafts.bindSend(button, () => ({
+      key: boundMember, channel: memberChannel(), revision: memberRevision, text: memberInput.value,
+    }), (start, cancelled) => {
+      const changed = start && (start.key !== boundMember || start.channel !== memberChannel() ||
+        start.revision !== memberRevision || start.text !== memberInput.value);
+      if (cancelled || changed) {
+        rejectMemberSend(F.tr('收件人、通道或草稿已变，话没发出去，请核对后再发', F.state.lang));
+        return;
+      }
+      submit();
+    });
+  }
+
   function sendDraftTo(key, pick, source) {
     const reason = readOnlyReason(key);
     if (reason) { (boundMember ? memberNote : sayNote).textContent = reason; return; }
@@ -2772,50 +2847,49 @@
     if (pick && heldSends.has(plainText)) { openMemberChat(key, dockName(key)); return; }
     const targetBoardMember = F.state.board?.members?.find((row) => row?.key === key);
     const sendsToRoom = key === boundMember ? Boolean(ownerRoom?.open) : Boolean(ownerRoom?.prefersRoom?.(targetBoardMember));
+    // 回车和按钮共用这一关。点选其他成员是明确指定新收件人，另走目标通道。
+    if (origin === key) {
+      const channel = drafts.get(key).channel;
+      // 有附件时可以按聊天室提示切到对话发送。撤权或纯文字切错通道仍要拦住。
+      const fileConversation = channel === 'room' && !sendsToRoom && tray.ready().length &&
+        window.FleetOwnerRoom.capable(targetBoardMember);
+      if (channel && channel !== memberChannel() && !fileConversation) {
+        rejectMemberSend(F.tr('草稿的发送通道已变，话没发出去，请切回原通道或编辑后再发', F.state.lang));
+        return;
+      }
+    }
     if (sendsToRoom) {
       if (tray.ready().length) {
-        (origin ? memberNote : sayNote).textContent =
-          F.state.lang === 'en'
-            ? 'Chat Room sends text only — switch to Conversation to send files'
-            : '聊天室暂不支持发文件，请切到「对话」发送';
+        const message = F.state.lang === 'en'
+          ? 'Chat Room sends text only — switch to Conversation to send files'
+          : '聊天室暂不支持发文件，请切到「对话」发送';
+        if (origin) rejectMemberSend(message);
+        else sayNote.textContent = message;
         return;
       }
       drafts.capture(origin, input);
       const draft = drafts.take(origin);
       showDraft(origin, input, tray);
       if (key !== boundMember) openMemberChat(key, dockName(key));
-      if (ownerRoom?.open) {
-        const roomRes = ownerRoom.sendExternal(plainText);
-        if (!roomRes.ok) {
-          const target = boundMember || origin;
-          settleDraft(target, draft, true);
-          if (origin && origin !== target) markDraft(rowForKey(origin));
-          syncSend(target ? memberInput : sayInput, target ? memberSend : sendBtn, target ? memberTray : sayTray);
-          (boundMember ? memberNote : sayNote).textContent = roomRes.message;
-          return;
-        }
-        if (memberNote) memberNote.textContent = '';
-        rememberHeld(plainText);
+      // 选的是聊天室，切换时房间消失也不能把这句改成普通直投。
+      const roomRes = ownerRoom.sendExternal(plainText, key);
+      if (!roomRes.ok) {
+        const target = boundMember || origin;
+        draft.channel = 'room';
+        settleDraft(target, draft, true);
+        if (origin && origin !== target) markDraft(rowForKey(origin));
+        syncSend(target ? memberInput : sayInput, target ? memberSend : sendBtn, target ? memberTray : sayTray);
+        if (boundMember) rejectMemberSend(roomRes.message);
+        else sayNote.textContent = roomRes.message;
         return;
       }
-      if (key !== origin) {
-        const id = 'say-' + Date.now() + '-' + (++seq);
-        const payload = memberSession.compose(text, id, draft, origin);
-        if (!payload) { settleDraft(origin, draft, true); return; }
-        payload.plainText = plainText;
-        rememberHeld(plainText);
-        const shown = F.state.members?.some(m=>m.key===key && m.backend?.endsWith('-desktop')) ? plainText : text;
-        source ??= boundMember ? memberInput : sayInput;
-        window.FleetComposerPair?.remember(id, source);
-        dock.sent(id, key, shown, pick);
-        paintMember();
-        plane.sent(id, key, shown, source, backToDraft(origin));
-        if (!F.postNative(payload)) window.__onFleetDeliveryResult(id, 'failed');
-        return;
-      }
+      paintMember();
+      rememberHeld(plainText);
+      return;
     }
     drafts.capture(origin, input);
     const draft = drafts.take(origin);
+    if (origin === key) draft.channel = 'conversation';
     showDraft(origin, input, tray);
     if (key !== boundMember) openMemberChat(key, dockName(key));
     const id = 'say-' + Date.now() + '-' + (++seq);
@@ -3137,7 +3211,8 @@
       const input = node.querySelector('textarea');
       const tray = input === memberInput ? memberTray : input === sayInput ? sayTray : null;
       const submit = input === memberInput ? submitMember : input === sayInput ? submitSay : submitReport;
-      return window.FleetComposerPair?.mount(node, marker, {tray, submit, bindPick}) ?? null;
+      const bindSend = input === memberInput ? bindMemberSend : null;
+      return window.FleetComposerPair?.mount(node, marker, {tray, submit, bindPick, bindSend}) ?? null;
     },
     openMemberOperation: (data) => {
       if (data?.floating && !data.anchor) {
@@ -4638,10 +4713,15 @@
     const hasSecretary = R && Boolean(R.secretaryKey(F.state.members));
     reportSend.disabled = !hasSecretary || !reportInput.value.trim();
   });
-  memberSend.addEventListener('click', () => submitMember());
+  bindMemberSend(memberSend, () => submitMember());
   F.bindEnterToSend(memberInput, submitMember);
+  function memberDraftEdited() {
+    if (memberSession.dismissRoom(boundMember) && memberNote.textContent !== savingNote()) setText(memberNote, '');
+    drafts.capture(boundMember, memberInput, memberChannel());
+  }
   memberInput.addEventListener('input', () => {
-    if (boundMember && !supplement) drafts.capture(boundMember, memberInput);
+    memberRevision++;
+    if (boundMember && !supplement) memberDraftEdited();
     markDraft(rowForKey(boundMember));
     dock.roster();
     grow(memberInput);
@@ -4703,31 +4783,47 @@
       plane.feed(payload?.sends);
       let refreshNote = false;
       for (const sent of payload?.sends?.events || []) {
-        if (sent.status === 'failed' && sent.id && sent.to) {
+        if (!sent.id || (sent.status === 'failed' && !sent.to)) continue;
+        const queued = sent.status === 'queued' && sent.stage === 'queued';
+        if (!queued && !['delivered', 'recalled', 'unconfirmed', 'failed'].includes(sent.status)) continue;
+        const receipt = {
+          deliveryId: sent.id, recipientKey: sent.to, deliveryStatus: sent.status,
+          deliveryStage: sent.stage, deliveryEvidence: sent.evidence, deliveryQueue: sent.queue,
+        };
+        if (!queued) queueActions.forget(sent.id);
+        if (!sent.to && sent.status === 'delivered') memberSession.taken(sent.id);
+        else if (memberSession.receiveReceipt(receipt)) refreshNote = true;
+        if (sent.status === 'failed') {
           failedDeliveries.add(F.deliveryKey(sent.to, sent.id));
-          queueActions.forget(sent.id);
           for (const note of [sayNote, reportNote]) {
             if (note.dataset.receipt === sent.id && note.dataset.recipientKey === sent.to) {
+              delete note.feedReceipt;
               note.dataset.nativeStatus = 'queue-failed';
             }
           }
           continue;
         }
-        if (sent.status !== 'delivered' && sent.status !== 'recalled') continue;
-        ownerRoom?.receipt?.(sent.id, sent.status);
-        queueActions.forget(sent.id);
-        if (sent.status === 'recalled') memberSession.recalled(sent.id);
-        else memberSession.taken(sent.id);
+        if (sent.status === 'delivered' || sent.status === 'recalled') {
+          ownerRoom?.receipt?.(sent.id, sent.status);
+        }
         for (const note of [sayNote, reportNote]) {
           if (note.dataset.receipt !== sent.id && note.dataset.queueId !== sent.id) continue;
           if (sent.to && note.dataset.recipientKey && note.dataset.recipientKey !== sent.to) continue;
-          delete note.dataset.receipt;
-          delete note.dataset.queueId;
+          const item = sent.to ? receipt : { ...receipt, recipientKey: note.dataset.recipientKey };
+          if (sent.status !== 'recalled' && (queued || sent.status === 'unconfirmed'
+              || sent.stage === 'written' || sent.stage === 'unconfirmed')) {
+            note.dataset.receipt = sent.id;
+            note.dataset.nativeStatus = sent.status;
+            note.feedReceipt = item;
+          } else {
+            delete note.dataset.receipt;
+            delete note.feedReceipt;
+          }
           note.classList.remove('busy');
-          note.dataset.deliveryStatus = sent.status;
-          note.textContent = deliveryBadgeText(sent.status, F.state.lang);
+          if (sent.status === 'recalled') paintDeliveryNote(note, sent.status, sent.id, F.state.lang, item);
+          else paintComposerReceipt(note, sent.status, sent.id, item.recipientKey, F.state.lang, note.receiptText, item);
         }
-        refreshNote = true;
+        if (!queued) refreshNote = true;
       }
       if (payload?.sends?.events?.some(sent => sent.status === 'failed')) renderAll();
       else if (refreshNote) paintMember();
@@ -4768,12 +4864,25 @@
       return !doc.hidden && !doc.defaultView?.closed &&
         (!doc.body.classList.contains('member-collapsed') || Boolean(window.FleetModules?.composerOnDesktop?.()));
     },
-    onExternalResult(key, status, text, message, restore) {
-      if (text && window.MemberChat.accepted(status)) heldSends.delete(text);
+    onExternalSend: startMemberRoom,
+    onExternalResult(key, status, text, message, restore, id) {
+      releaseHeld(text, status);
+      const current = memberSession.finishRoom(key, id, message);
       if (restore) {
-        settleDraft(key, { text, files: [] }, true);
-        if (boundMember === key && memberNote) memberNote.textContent = message;
-      } else if (status === 'delivered' && boundMember === key) {
+        const visibleRoom = boundMember === key && ownerRoom?.open;
+        if (!current && visibleRoom) {
+          const {noteId, noteStatus, roomNotice} = memberSession.snapshot();
+          if (drafts.has(key) || noteId || noteStatus || roomNotice) return false;
+        }
+        // 房间不可见时，旧话必须留在成员的持久草稿里。合并后先核对再发。
+        const channel = !visibleRoom && drafts.has(key) ? 'mixed' : 'room';
+        settleDraft(key, { text, start: text.length, end: text.length, direction: 'none', files: [], channel }, true);
+        if (!current) memberSession.recoveredRoom(key, message);
+        if (boundMember === key) window.FleetModules?.delivery?.(memberInput, '');
+      }
+      if (boundMember !== key || (!current && !restore)) return;
+      paintMember();
+      if (status === 'delivered' && memberSession.snapshot().noteId === id) {
         window.FleetModules?.delivery?.(memberInput, 'delivered');
       }
     },

@@ -8,7 +8,7 @@ import WebKit
 
 private final class DismissTransport: URLProtocol, @unchecked Sendable {
     static let lock = NSLock()
-    nonisolated(unsafe) static var identity = Data()
+    nonisolated(unsafe) static var identity: (() throws -> Data)?
     nonisolated(unsafe) static var result = (403, "{}")
     nonisolated(unsafe) static var dismissRequests = 0
     nonisolated(unsafe) static var dismissTimeout: TimeInterval = 0
@@ -18,7 +18,7 @@ private final class DismissTransport: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         guard let url = request.url else { return }
         let (code, data) = Self.lock.withLock { () -> (Int, Data) in
-            if url.path == "/api/identity" { return (200, Self.identity) }
+            if url.path == "/api/identity" { return (200, (try? Self.identity?()) ?? Data()) }
             guard url.path == "/api/delivery-dismiss", request.httpMethod == "POST",
                   request.value(forHTTPHeaderField: "X-Starfix-Owner") != nil else { return (403, Data()) }
             Self.dismissTimeout = request.timeoutInterval
@@ -50,32 +50,30 @@ struct DeliveryDismissBridgeTests {
         let canonical = try #require(realpath(home.path, nil))
         defer { free(canonical) }
         let digest = SHA256.hash(data: Data(bytes: canonical, count: strlen(canonical))).map { String(format:"%02x", $0) }.joined()
-        DismissTransport.lock.withLock { DismissTransport.identity = Data() }
+        // 看板先发布发现文件，再请求身份。收到请求时直接读取，避免等主线程转交。
+        let discovery = home.appendingPathComponent(".fleet-board.json")
+        DismissTransport.lock.withLock {
+            DismissTransport.identity = {
+                let record = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: discovery)) as? [String: Any])
+                return try JSONSerialization.data(withJSONObject: [
+                    "service": "fleet-board-v1", "instance": try #require(record["instance"]),
+                    "pid": try #require(record["pid"]), "home": digest,
+                ])
+            }
+        }
+        defer { DismissTransport.lock.withLock { DismissTransport.identity = nil } }
         let cfg = URLSessionConfiguration.ephemeral
         cfg.protocolClasses = [DismissTransport.self]
         let server = BoardServer(env, configuration: cfg)
         defer { server.stop() }
-        let starting = Task { try await server.ensureRunning() }
-        let discovery = home.appendingPathComponent(".fleet-board.json")
-        let published = ContinuousClock.now + .seconds(8)
-        var record: [String: Any] = [:]
-        while record.isEmpty, ContinuousClock.now < published {
-            record = (try? JSONSerialization.jsonObject(with: Data(contentsOf: discovery)) as? [String: Any]) ?? [:]
-            if record.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-        }
-        let identity = try JSONSerialization.data(withJSONObject: ["service":"fleet-board-v1", "instance":try #require(record["instance"]),
-                                                                    "pid":try #require(record["pid"]), "home":digest])
-        DismissTransport.lock.withLock { DismissTransport.identity = identity }
-        let base = try await starting.value
+        let base = try await server.ensureRunning()
         let bridge = WebBridge(env: env)
         bridge.managementServer = server
         let view = bridge.makeWebView(frame: .zero)
         bridge.setBoardURL(base)
         bridge.loadPage(named: "client.html")
         defer { bridge.stopPolling(); view.stopLoading() }
-        let deadline = ContinuousClock.now + .seconds(8)
-        while !bridge.pageLoaded && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(30)) }
-        try #require(bridge.pageLoaded)
+        try #require(try await AppTestWait.until { bridge.pageLoaded })
         func send(_ status: Int, _ json: String, body: [String: String] = ["id":"old","key":"pilot"]) async throws -> Int {
             DismissTransport.lock.withLock { DismissTransport.result = (status, json) }
             let reply = try await view.callAsyncJavaScript("""

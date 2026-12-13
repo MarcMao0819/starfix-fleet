@@ -75,6 +75,7 @@ struct UpdatePushTests {
         lazy var coordinator = UpdatePushCoordinator(home: home, dependencies: .init(
             now: { [unowned self] in self.now },
             localBuild: { [unowned self] in self.local },
+            localVersion: { nil },
             autoInstall: { [unowned self] in self.auto.contains($0) },
             present: { [unowned self] prompt, choose in
                 self.resultAtPresent = UpdatePushFiles.readResult(home: self.home)
@@ -240,6 +241,21 @@ struct UpdatePushTests {
         #expect(rig.prompts.isEmpty)
         #expect(rig.result?["code"] as? String == "failed" && rig.result?["reason"] as? String == "expired")
         #expect(!rig.requestExists)
+    }
+
+    @Test func pushedVersionReachesPrompt() async throws {
+        let rig = try Rig()
+        try rig.request()
+        let file = UpdatePushFiles.request(home: rig.home)
+        let data = try Data(contentsOf: file)
+        var request = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        request["version"] = "3.4.5"
+        try JSONSerialization.data(withJSONObject: request).write(to: file)
+        rig.coordinator.check()
+        try await settle(rig) { rig.result != nil }
+        let prompt = try #require(rig.prompts.first)
+        #expect(prompt.version == "3.4.5" && prompt.build == 1076)
+        rig.choose?(.later)
     }
 
     @Test func promptedIsWrittenOnlyOnceShownAndLaterKeepsItWithReason() async throws {
@@ -426,6 +442,12 @@ struct UpdatePushTests {
                                                   automatic: false, deadline: nil)
         let automatic = UpdatePushCoordinator.Prompt(alias: "Desk Mac with a rather long name for the title line", fingerprint: fingerprint,
                                                      build: 1076, local: 1070, automatic: true, deadline: nil)
+        var versioned = manual
+        versioned.version = "3.4.5"
+        versioned.localVersion = "3.4.4"
+        let title = UpdatePushCopy.title(versioned, language: "zh")
+        #expect(title.contains("3.4.5（1076）") && title.contains("3.4.4（1070）"))
+        #expect(UpdatePushCopy.title(versioned, language: "en").contains("3.4.5 (1076)"))
         let zh = UpdatePushPromptView(prompt: manual, language: "zh", remaining: nil)
         #expect(zh.titleLabel.stringValue == "隔壁的 Mac（Ab12Cd34）推送了新版 1076（本机 1070）。")
         #expect(UpdatePushCopy.title(manual, language: "en") == "隔壁的 Mac (Ab12Cd34) pushed a new build 1076 (this Mac: 1070).")

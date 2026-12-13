@@ -21,7 +21,8 @@ def busy(reason, seat=None):
                 "draft": "成员有草稿，请先发送或保存",
                 "interactive": "成员正在交互，请先完成选择",
                 "not_foreground": "原代理未回到前台，已保留原座位",
-                "operation_in_progress": "其他迁移或换座正在进行，请稍后重试"}
+                "operation_in_progress": "其他迁移或换座正在进行，请稍后重试",
+                "scheduled_task": "原会话挂着定时任务，请先记下并删掉，换完再重建"}
     return Result("SKIP_BUSY", messages[reason], seat, reason)
 
 

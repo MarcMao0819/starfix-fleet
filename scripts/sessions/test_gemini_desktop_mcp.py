@@ -2,6 +2,7 @@
 
 import json
 import os
+import plistlib
 import subprocess
 import sys
 import tempfile
@@ -122,6 +123,22 @@ class GeminiDesktopMCPTests(unittest.TestCase):
             env=self.env, capture_output=True, text=True, check=False,
         )
 
+    def test_mcp_version_uses_the_bundled_build_or_the_source_version(self):
+        root = SCRIPTS.parent
+        expected = (root / "VERSION").read_text().strip()
+        if (root / ".git").exists():
+            count = subprocess.check_output(["git", "-C", root, "rev-list", "--count", "HEAD"], text=True)
+            expected += "+" + count.strip()
+        self.assertEqual(ctl.server_version(), expected)
+        contents = self.base / "Starfix.app" / "Contents"
+        here = contents / "Resources" / "scripts" / "sessions"
+        here.mkdir(parents=True)
+        (contents / "Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleVersion": "37", "CFBundleShortVersionString": "3.4.5",
+        }))
+        with patch.object(ctl, "__file__", str(here / "starfix_mcp_ctl.py")):
+            self.assertEqual(ctl.server_version(), "3.4.5+37")
+
     def test_install_local_creates_executables_and_queue_dirs(self):
         target = self.base / "installed-mcp"
         info = ctl.install_local(target)
@@ -144,6 +161,7 @@ class GeminiDesktopMCPTests(unittest.TestCase):
             })
             init_reply = client.recv()
             self.assertEqual(init_reply["result"]["serverInfo"]["name"], "Starfix")
+            self.assertEqual(init_reply["result"]["serverInfo"]["version"], ctl.server_version())
             client.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
             client.send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})

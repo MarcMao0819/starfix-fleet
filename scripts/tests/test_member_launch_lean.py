@@ -79,12 +79,12 @@ class LeanLaunchTests(unittest.TestCase):
         os.chmod(path, mode)
         return path
 
-    def launch(self, argv=None, seat="main", fresh=False, iterm=False, environ=None):
+    def launch(self, argv=None, seat="main", fresh=False, iterm=False, environ=None, restore_role=None):
         if argv is None:
             argv = ["claude", "--resume", self.sid, "--model", "model-a", "--strict-mcp-config"]
         merged = dict(self.base if environ is None else environ)
         with patch.dict(os.environ, merged, clear=True), patch("os.execvpe") as exe:
-            main(seat, list(argv), fresh=fresh, iterm=iterm)
+            main(seat, list(argv), fresh=fresh, iterm=iterm, restore_role=restore_role)
         self.assertEqual(exe.call_count, 1)
         return exe.call_args.args
 
@@ -145,6 +145,13 @@ class LeanLaunchTests(unittest.TestCase):
                 self.assertEqual(program, str(self.launcher))
                 self.assertEqual(got[:2], [str(self.launcher), "captain"])
                 self.assertFalse(self.log.exists())
+
+    def test_restore_uses_the_approved_role_without_rereading_the_roster(self):
+        self.write_config({"launcher": str(self.launcher), "captain": True})
+        with patch("fleet_roster.read_table", side_effect=AssertionError) as read:
+            self.assertEqual(self.launch(restore_role="deputy")[1][:2], [str(self.launcher), "captain"])
+            self.assertEqual(self.launch(restore_role="")[0], "claude")
+            read.assert_not_called()
 
     def test_crew_switch_leaves_leads_on_claude(self):
         plain = self.launch()

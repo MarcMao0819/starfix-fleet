@@ -20,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zipfile
 from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -125,12 +126,12 @@ class PushUpdateTests(unittest.TestCase):
 
     def test_verified_upload_copy_keeps_test_storage_inside_the_fleet(self):
         until = time.monotonic() + 5
-        with peer.verified_release(self.client, until, host_send.BUILD_LIMIT) as (copy, build, _):
+        with peer.verified_release(self.client, until, host_send.BUILD_LIMIT) as (copy, build, _, _):
             self.assertEqual(copy.parent.parent.resolve(), self.client.resolve())
             self.assertEqual(build, 1076)
         self.assertFalse(copy.exists())
         with patch.object(host_send.isolation_guard, "is_test_instance", return_value=False):
-            with peer.verified_release(self.client, until, host_send.BUILD_LIMIT) as (copy, build, _):
+            with peer.verified_release(self.client, until, host_send.BUILD_LIMIT) as (copy, build, _, _):
                 self.assertEqual(copy.parent.parent.resolve(), Path("/tmp").resolve())
                 self.assertEqual(build, 1076)
 
@@ -227,6 +228,30 @@ class PushUpdateTests(unittest.TestCase):
         worker.start()
         self.addCleanup(worker.join)
         return worker
+
+    def test_version_reaches_push_history_and_the_verified_package_prompt(self):
+        directory = self.client / "release"
+        archive = directory / "Starfix-update-3.4.5-1076.zip"
+        info = {"CFBundleVersion": "1076", "CFBundleShortVersionString": "3.4.5"}
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("Fleet.app/Contents/Info.plist", plistlib.dumps(info))
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        (directory / "latest.json").write_text(json.dumps({
+            "build": 1076, "version": "3.4.5", "zip": archive.name, "zip_sha256": digest,
+        }))
+        with archive.open("rb") as source:
+            self.assertIsNone(host_send._package_version(source, 1075))
+        opener = self.board()
+        self.pair()
+        host_send.enable(self.host, host_send.CONFIRM)
+        worker = self.app()
+        status, line = self.push(opener)
+        worker.join()
+        self.assertEqual((status, line.split()[0]), (0, "prompted"))
+        request = json.loads((self.host / "update-push.json").read_text())
+        self.assertEqual((request["version"], request["build"]), ("3.4.5", 1076))
+        self.assertEqual(self.log()[-1]["app_version"], "3.4.5")
+        self.assertEqual(self.log()[-1]["preview"], "1076")
 
     def test_push_needs_pairing_then_the_switch_then_reports_prompted(self):
         opener = self.board()
@@ -351,6 +376,14 @@ class PushUpdateTests(unittest.TestCase):
         with contextlib.redirect_stdout(held):
             peer.cmd_list(self.client, opener)
         return board, events[0], json.loads(held.getvalue())[0]
+
+    def test_board_keeps_numeric_version_beside_public_version(self):
+        scripts = self.bundle("1080")
+        info = {"CFBundleVersion": "1080", "CFBundleShortVersionString": "3.4.5"}
+        (scripts.parent.parent / "Info.plist").write_bytes(plistlib.dumps(info))
+        for item in self.seen_by(self.board(scripts)):
+            self.assertEqual(item["version"], 1080)
+            self.assertEqual(item["app_version"], "3.4.5")
 
     def test_board_inside_the_app_bundle_reports_its_build(self):
         board, snapshot, row = self.seen_by(self.board(self.bundle("1080")))

@@ -115,21 +115,13 @@ struct PinnedComposerCaptureTests {
 
         // 等待客户端挂上并完成尺寸同步与初始重绘。
         let clock = ContinuousClock()
-        let readyDeadline = clock.now + .seconds(5)
-        var didShowLiveDraft = false
-        while clock.now < readyDeadline {
-            let ready = FileManager.default.fileExists(atPath: readyFile.path)
-            let clients = (try? runTmux(["list-clients", "-t", "=\(session)"]).1) ?? ""
-            if ready && !clients.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let rows = term.visibleRowsText(0..<max(1, term.terminalDimensions.rows))
-                if rows.contains(where: { $0.contains(draft) }) {
-                    didShowLiveDraft = true
-                    break
-                }
-            }
-            try await yieldAndPump(milliseconds: 30)
-        }
-        try #require(didShowLiveDraft)
+        try #require(try await AppTestWait.until {
+            guard FileManager.default.fileExists(atPath: readyFile.path) else { return false }
+            pumpRunLoopOnce()
+            return term.visibleRowsText(0..<max(1, term.terminalDimensions.rows)).contains { $0.contains(draft) }
+        })
+        let clients = try runTmux(["list-clients", "-t", "=\(session)"]).1
+        try #require(!clients.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
         // 先翻出历史并截下改前画面，再通知控制器显示叠层。
         let outcome = TmuxBridge.scrollWithOutcome(fleetEnv, key: session, lines: 22)

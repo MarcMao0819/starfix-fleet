@@ -15,15 +15,18 @@ import fcntl
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from xml.parsers.expat import ExpatError
 
 STATES = ("inbox", "inflight", "done", "failed")
 DEFAULT_SESSION_ID = "default"
@@ -205,19 +208,130 @@ def register_session(session_id, *, name=None, cwd=None, title=None, root=None):
         return _touch_session_unlocked(base, session_id, name=name, cwd=cwd, title=title)
 
 
-def remove_session(session_id, *, root=None):
+def _task_claimed(row):
+    if not isinstance(row, dict):
+        return False
+    if row.get("status") in ("inflight", "done", "failed"):
+        return True
+    if row.get("claimed_at") is not None:
+        return True
+    try:
+        return int(row.get("attempts") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _same_queue_root(left, right):
+    try:
+        return Path(left).resolve() == Path(right).resolve()
+    except OSError:
+        return False
+
+
+def _settle_fleet_home_for_removed_session(base, session_id, removed_unclaimed, preserved_claimed):
+    if not removed_unclaimed and not preserved_claimed:
+        return
+    if not _same_queue_root(base, queue_root()):
+        return
+    fleet_home = os.environ.get("FLEET_HOME")
+    if not fleet_home:
+        return
+    home_path = Path(fleet_home).expanduser()
+    if not home_path.is_dir():
+        return
+    try:
+        scripts_dir = Path(__file__).resolve().parents[1]
+        if str(scripts_dir) not in sys.path:
+            sys.path.insert(0, str(scripts_dir))
+        from lib import isolation_guard as lib_guard
+        env = dict(os.environ, FLEET_HOME=str(home_path))
+        if lib_guard.is_test_instance(env) and lib_guard.record_path(base, env=env) is None:
+            return
+        from sessions import gemini_desktop
+        gemini_desktop.settle_removed_mcp_tasks(
+            home_path,
+            session_id,
+            removed_unclaimed=removed_unclaimed,
+            preserved_claimed=preserved_claimed,
+        )
+    except Exception:
+        return
+
+
+def remove_session(session_id, *, root=None, now=None, _sync_fleet=True):
     if not valid_session_id(session_id):
         raise ValueError("无效的 Gemini 桌面会话号")
+    now = time.time() if now is None else float(now)
     removed_inbox = 0
+    unreadable_inbox = 0
+    removed_unclaimed = []
+    preserved_claimed = []
     with queue_lock(root) as base:
-        for _, path, row in list(_iter_state_files(base, ("inbox",))):
-            if _session_matches(row, session_id):
+        inbox_dir = base / "inbox"
+        try:
+            json_paths = sorted(
+                (Path(entry.path) for entry in os.scandir(inbox_dir) if entry.name.endswith(".json")),
+                key=lambda p: p.name,
+            ) if inbox_dir.is_dir() else []
+        except OSError:
+            unreadable_inbox += 1
+            json_paths = []
+        for path in json_paths:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                unreadable_inbox += 1
+                continue
+            if not isinstance(data, dict):
+                unreadable_inbox += 1
+                continue
+            row = dict(data)
+            row.setdefault("status", "inbox")
+            if not _session_matches(row, session_id):
+                continue
+            item_ref = {
+                "request_id": str(row["request_id"]) if row.get("request_id") else None,
+                "id": str(row["id"]) if row.get("id") else None,
+            }
+            if _task_claimed(row):
+                # Preserve delivery evidence when a previously claimed task was reclaimed back to inbox.
+                row["status"] = "failed"
+                row["lease_until"] = None
+                row["completed_at"] = now
+                row["completed_at_iso"] = utc_iso(now)
+                row["updated_at"] = now
+                if not row.get("error"):
+                    row["error"] = "会话已清理（任务曾被认领，租约回收后未完成）"
+                dest = base / "failed" / path.name
+                _atomic_write_json(dest, row)
+                path.unlink(missing_ok=True)
+                preserved_claimed.append(item_ref)
+            else:
                 path.unlink(missing_ok=True)
                 removed_inbox += 1
+                removed_unclaimed.append(item_ref)
         session_file = base / "sessions" / f"{session_id}.json"
         existed = session_file.is_file()
         session_file.unlink(missing_ok=True)
-    return {"session_id": session_id, "removed_session": existed, "removed_inbox": removed_inbox}
+        base_dir = base
+    removed_request_ids = [item["request_id"] for item in removed_unclaimed if item.get("request_id")]
+    removed_task_ids = [item["id"] for item in removed_unclaimed if item.get("id")]
+    claimed_request_ids = [item["request_id"] for item in preserved_claimed if item.get("request_id")]
+    claimed_task_ids = [item["id"] for item in preserved_claimed if item.get("id")]
+    if _sync_fleet:
+        _settle_fleet_home_for_removed_session(base_dir, session_id, removed_unclaimed, preserved_claimed)
+    return {
+        "session_id": session_id,
+        "removed_session": existed,
+        "removed_inbox": removed_inbox,
+        "unreadable_inbox": unreadable_inbox,
+        "removed_request_ids": removed_request_ids,
+        "removed_task_ids": removed_task_ids,
+        "removed_unclaimed": removed_unclaimed,
+        "preserved_claimed": preserved_claimed,
+        "claimed_request_ids": claimed_request_ids,
+        "claimed_task_ids": claimed_task_ids,
+    }
 
 
 @contextlib.contextmanager
@@ -277,7 +391,12 @@ def enqueue(text, *, session_id=DEFAULT_SESSION_ID, request_id=None, cwd=None, n
                 if existing.get("request_id") == request_id and _session_matches(existing, session_id):
                     if existing.get("hash") and existing["hash"] != text_hash:
                         raise ValueError("这次投递的编号已用于其他内容")
-                    receipt = "queued" if state == "inbox" else "delivered"
+                    claimed = (
+                        state != "inbox"
+                        or existing.get("claimed_at") is not None
+                        or int(existing.get("attempts") or 0) > 0
+                    )
+                    receipt = "delivered" if claimed else "queued"
                     return existing, receipt
         seq = _next_seq(base)
         task_id = f"sf-{int(now * 1000):x}-{seq:04d}"
@@ -463,6 +582,69 @@ def recall_task(request_id, *, session_id=None, root=None, now=None):
     return "FAILED", "没有这个投递号的排队记录"
 
 
+def inspect_tasks(*, states=STATES, session_id=None, root=None, now=None):
+    """Strictly read-only task inspection preserving readable evidence even when unrelated files are unreadable."""
+    base = queue_root(root)
+    try:
+        if not base.is_dir():
+            return "unreadable", []
+    except OSError:
+        return "unreadable", []
+    now = time.time() if now is None else float(now)
+    wanted = set(states)
+    scan_states = tuple(dict.fromkeys((*states, *(("inflight",) if "inbox" in wanted else ()))))
+    lock_file = base / ".queue.lock"
+    lock_handle = None
+    incomplete = False
+    items = []
+    try:
+        try:
+            if lock_file.exists():
+                fd = os.open(lock_file, os.O_RDONLY)
+                lock_handle = os.fdopen(fd, "r")
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_SH)
+        except OSError:
+            incomplete = True
+        for state in scan_states:
+            folder = base / state
+            try:
+                if not folder.is_dir():
+                    incomplete = True
+                    continue
+                with os.scandir(folder) as entries:
+                    json_paths = sorted(
+                        (Path(entry.path) for entry in entries if entry.name.endswith(".json")),
+                        key=lambda p: p.name,
+                    )
+            except OSError:
+                incomplete = True
+                continue
+            for path in json_paths:
+                try:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    incomplete = True
+                    continue
+                if not isinstance(data, dict):
+                    incomplete = True
+                    continue
+                row = dict(data)
+                row.setdefault("status", state)
+                if not _session_matches(row, session_id):
+                    continue
+                eff = _effective_state(state, row, now)
+                if eff in wanted:
+                    items.append(dict(row, status=eff))
+        items.sort(key=lambda r: (int(r.get("seq") or 0), float(r.get("created_at") or 0), str(r.get("id") or "")))
+        return ("unreadable" if incomplete else "readable"), items
+    finally:
+        if lock_handle is not None:
+            with contextlib.suppress(OSError):
+                fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
+            with contextlib.suppress(OSError):
+                lock_handle.close()
+
+
 def list_tasks(*, states=STATES, session_id=None, root=None, now=None):
     base = queue_root(root)
     if not base.is_dir():
@@ -572,6 +754,33 @@ def session_activity(session_id, *, root=None, now=None):
         return None
 
 
+def server_version():
+    """安装副本沿用安装时的版本，程序包读清单，源码读仓根。"""
+    here = Path(__file__).resolve().parent
+    saved = _read_json(here / "server-info.json")
+    if saved and isinstance(saved.get("version"), str):
+        return saved["version"]
+    root = here.parents[1]
+    build = ""
+    try:
+        if root.name == "Resources" and root.parent.name == "Contents":
+            info = plistlib.loads((root.parent / "Info.plist").read_bytes())
+            if not isinstance(info, dict):
+                return "unknown"
+            version = info.get("CFBundleShortVersionString")
+            build = info.get("CFBundleVersion")
+        else:
+            version = (root / "VERSION").read_text(encoding="utf-8").strip()
+            if (root / ".git").exists():
+                build = subprocess.run(["git", "-C", str(root), "rev-list", "--count", "HEAD"],
+                                       capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, ValueError, ExpatError, subprocess.TimeoutExpired):
+        return "unknown"
+    if not isinstance(version, str) or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        return "unknown"
+    return f"{version}+{build}" if isinstance(build, str) and re.fullmatch(r"[0-9]+", build) else version
+
+
 def install_local(target_dir=None):
     dest = ensure_layout(target_dir)
     here = Path(__file__).resolve().parent
@@ -585,6 +794,8 @@ def install_local(target_dir=None):
         if src.resolve() != dst.resolve():
             shutil.copyfile(src, dst)
         dst.chmod(dst.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    if dest.resolve() != here:
+        _atomic_write_json(dest / "server-info.json", {"version": server_version()})
     server_bin = dest / "starfix-mcp"
     ctl_bin = dest / "starfix-mcp-ctl"
     for wrapper, script_name in ((server_bin, "starfix_mcp_server.py"), (ctl_bin, "starfix_mcp_ctl.py")):

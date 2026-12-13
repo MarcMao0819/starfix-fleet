@@ -9,6 +9,7 @@
     binding_required:'需要先核实会话绑定，可迁入 tmux', unsupported:'这个会话不支持切座',
     read_only:'当前看板只允许查看', legacy:'看板未提供切座信息', unavailable:'暂时无法切座',
     background_task:busyWork, interactive:busyWork, draft:'输入框里有没发的草稿，先发送或保存',
+    scheduled_task:'原会话挂着定时任务，请先记下并删掉，换完再重建',
     turn_busy:checkTerminal, state_unknown:checkTerminal, operation_in_progress:'另一个切座操作还在进行',
     not_foreground:'请先在终端查看前台会话，再重试', member_missing:'清单里没有这个人，请刷新或补登记',
     unsupported_backend:'暂不支持，先迁入 tmux', not_claude:'只有 Claude 成员可以切座',

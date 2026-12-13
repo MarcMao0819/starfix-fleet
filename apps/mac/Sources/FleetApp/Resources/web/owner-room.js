@@ -10,6 +10,20 @@
   const streamStaleMs = 90000;
   const clockInterval = 30000;
   const unsettled = new Set(['queued', 'pending-local', 'unconfirmed', 'untracked']);
+  function deliveryUnsettled(delivery) {
+    if (!delivery || typeof delivery !== 'object') return false;
+    if (delivery.stage === 'queued' || delivery.stage === 'written') return true;
+    return unsettled.has(delivery.state);
+  }
+  function revisitSince(rev, polls, rows, staleStream = () => false) {
+    let since = rev;
+    if (polls % 3 === 0) {
+      for (const row of [...rows].slice(-200)) {
+        if (deliveryUnsettled(row?.delivery) || staleStream(row)) since = Math.min(since, row.rev - 1);
+      }
+    }
+    return Math.max(0, since);
+  }
   const memberKey = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
   const openExtensions = /\.(html?|pdf|png|jpe?g|gif|webp|svg|mp4|mov)$/i;
   const words = {
@@ -55,7 +69,7 @@
         (row.from !== 'member' || row.from_key === key));
   }
 
-  function connect({mount, home, tabsHost, change, requestID, paintDelivery, nextVisible, onExternalResult, now}) {
+  function connect({mount, home, tabsHost, change, requestID, paintDelivery, nextVisible, onExternalSend, onExternalResult, now}) {
     const F = window.Fleet;
     const translation = (key, values = {}) => words[key][Number(F.state.lang === 'en')]
       .replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
@@ -759,20 +773,12 @@
       const timeout = requestTimer = setTimeout(() => control.abort(), 10000);
       const query = new URLSearchParams({member:session.key});
       if (Number.isSafeInteger(session.rev)) {
-        let since = session.rev;
         // Queue receipts and stale streaming rows can change without appending to the chat journal.
         // Keep the normal cursor and revisit them every third read.
         session.polls = (session.polls || 0) + 1;
-        if (session.polls % 3 === 0) {
-          for (const row of [...session.confirmed.values()].slice(-200)) {
-            const entry = session.entries.get(row.id);
-            if (unsettled.has(row.delivery?.state) ||
-                (row.from === 'member' && row.streaming === true && row.interrupted !== true && locallyStale(entry))) {
-              since = Math.min(since, row.rev - 1);
-            }
-          }
-        }
-        query.set('since', Math.max(0, since));
+        query.set('since', revisitSince(session.rev, session.polls, session.confirmed.values(), row =>
+          row.from === 'member' && row.streaming === true && row.interrupted !== true &&
+          locallyStale(session.entries.get(row.id))));
       }
       try {
         const response = await read(board, 'owner-room', 'log?' + query, control.signal);
@@ -891,12 +897,20 @@
       }
       if (owner) {
         const state = row.delivery?.state;
+        const stage = typeof row.delivery?.stage === 'string' ? row.delivery.stage : '';
+        const evidence = typeof row.delivery?.evidence === 'string' ? row.delivery.evidence : '';
+        const queue = typeof row.delivery?.queue === 'string' ? row.delivery.queue : '';
         foot.hidden = !state;
-        const signature = `${F.state.lang}\0${state || ''}`;
+        const signature = `${F.state.lang}\0${state || ''}\0${stage}\0${evidence}\0${queue}`;
         if (entry.deliveryPainted !== signature) {
           entry.deliveryPainted = signature;
           const delivery = {deliveryStatus:state, deliveryId:row.id, recipientKey:room.key,
             originalText:row.text, room:true};
+          if (stage) {
+            delivery.deliveryStage = stage;
+            if (evidence) delivery.deliveryEvidence = evidence;
+            if (queue) delivery.deliveryQueue = queue;
+          }
           if (state === 'untracked' && window.FleetChat?.paintUntracked) {
             window.FleetChat.paintUntracked(foot, delivery, F.state.lang);
           } else if (state) {
@@ -1022,6 +1036,7 @@
       paintRow(row);
       view.hint.hidden = true;
       scrollToLatest(false);
+      if (external) onExternalSend?.(room.key, id);
       if (!F.postNative({type:'say', id, to:room.key, text, room:true})) {
         queueMicrotask(() => receipt(id, 'failed'));
       }
@@ -1042,9 +1057,10 @@
       return Boolean(session.landed?.has(id)) && unsettled.has(normalizedStatus(status));
     }
 
-    // 日志还停在排队时，不要把已经核到的送达盖回去。
+    // 旧日志还停在排队时，不要把已经核到的送达盖回去。
     function keepLanded(session, row) {
-      if (!session.landed?.has(row.id) || !row.delivery || !unsettled.has(row.delivery.state)) return row;
+      if (!session.landed?.has(row.id) || !row.delivery || row.delivery.stage ||
+          !unsettled.has(row.delivery.state)) return row;
       return { ...row, delivery: { ...row.delivery, state: 'delivered' } };
     }
 
@@ -1063,11 +1079,14 @@
 
     function paintStatus(session, row, status) {
       const next = normalizedStatus(status);
-      if (!row.delivery) row.delivery = { state: next };
-      else row.delivery.state = next;
+      // 有档的行继续用看板回读。旧的送达回话可能只表示屏上已写入。
+      if (next === 'delivered' && row.delivery?.stage) return false;
+      const {stage, evidence, queue, ...delivery} = row.delivery || {};
+      row.delivery = { ...delivery, state: next };
       rememberLanded(session, row.id, next);
       if (next !== 'delivered') session.landed?.delete(row.id);
       if (room === session) paintRow(row);
+      return true;
     }
 
     // 第一次回执已经把 pending 清掉之后，排队后来的送达还要落到同一条气泡上。
@@ -1108,8 +1127,7 @@
         // 旧回读没有投递号时才按正文认，同文还有别的行就不认，免得第二遍被标成已送达。
         const onlyCopy = !named && unnamedBodies.has(row.text) && rows.filter((other) => other.text === row.text).length === 1;
         if (!named && !onlyCopy) continue;
-        paintStatus(session, row, 'delivered');
-        changed = true;
+        if (paintStatus(session, row, 'delivered')) changed = true;
       }
       return changed;
     }
@@ -1137,14 +1155,13 @@
         const message = status === 'owner-room-disabled'
           ? translation('off')
           : tr(window.MemberChat.deliveryNote(status));
-        if (external && onExternalResult) {
-          onExternalResult(session.key, status, row.text, message, true);
-        } else {
+        // 浮窗已有新稿且原房间仍可见时，旧话和拒发原因一起回到原聊天室。
+        if (!external || !onExternalResult || onExternalResult(session.key, status, row.text, message, true, id) === false) {
           restoreDraft(drafts, session.key, row.text, current ? view.box : null);
           session.notice = status === 'owner-room-disabled' ? 'off' : status;
         }
       } else if (external && onExternalResult) {
-        onExternalResult(session.key, status, row.text, '', false);
+        onExternalResult(session.key, status, row.text, '', false, id);
       }
       if (current) { paintHeader(); poll(); }
       return true;
@@ -1168,8 +1185,8 @@
       },
       prefersRoom(member) { return capable(member) && preferences.get(member.key) !== 'conversation'; },
       observeSession,
-      sendExternal(text) {
-        if (!room) return {ok: false, message: ''};
+      sendExternal(text, key = room?.key) {
+        if (!room || room.key !== key) return {ok: false, message: translation('off')};
         if (room.enabled === false) {
           room.notice = 'off';
           paintHeader();
@@ -1192,5 +1209,5 @@
     };
   }
 
-  window.FleetOwnerRoom = {connect, capable, waitingMinutes, validPage};
+  window.FleetOwnerRoom = {connect, capable, waitingMinutes, validPage, deliveryUnsettled, revisitSince};
 })();

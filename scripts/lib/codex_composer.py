@@ -132,8 +132,12 @@ def queue_count(screen, text):
     while start and lines[start - 1].startswith(("  ↳ ", "    ")):
         start -= 1
     if not start or lines[start - 1].strip("• ") != "Queued follow-up inputs":
-        # A clipped block has no header. It cannot establish a baseline.
-        return -1 if start != end else 0
+        # Tool output and the welcome directory are indented too. Only a block
+        # cut off at the top or orphaned queue rows make the baseline unknown.
+        if start < end and (not start or any(line.startswith(("  ↳ ", "    ⇧←"))
+                                             for line in lines[start:end])):
+            return -1
+        return 0
     entries, _ = queue_entries(lines[start - 1:end])
     return sum(matches("\n".join(entry), text) for entry in entries or []
                if entry and entry[-1].strip() != "…")

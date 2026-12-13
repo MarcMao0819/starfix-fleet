@@ -7,15 +7,6 @@ import WebKit
 @MainActor
 @Suite(.serialized)
 struct FloatingChatLayoutTests {
-    private func waitFor(_ condition: () async throws -> Bool) async throws -> Bool {
-        let deadline = Date().addingTimeInterval(12)
-        repeat {
-            if try await condition() { return true }
-            try await Task.sleep(for: .milliseconds(50))
-        } while Date() < deadline
-        return false
-    }
-
     @Test func growingEditorKeepsChatOutsideTheEntireInput() async throws {
         let process = ProcessInfo.processInfo.environment
         let parent = process["FLEET_HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
@@ -43,7 +34,7 @@ struct FloatingChatLayoutTests {
             client?.bridge.invoke("FleetClient", "dockAction", fields.merging(["action": action]) { _, next in next })
         }
         defer { client.teardown(); drawer.teardown(); feed.stop() }
-        try #require(try await waitFor { client.bridge.pageLoaded && modules.composerGroup.count == 3 })
+        try #require(try await AppTestWait.until { client.bridge.pageLoaded && modules.composerGroup.count == 3 })
         client.presentPreferredSurface()
         client.openMemberSurface(key: "crew", name: "Crew")
         let main = try #require(client.bridge.webView)
@@ -51,7 +42,7 @@ struct FloatingChatLayoutTests {
         let composer = try #require(modules.panels["composer"])
         let quota = try #require(modules.panels["quota"])
         let web = try #require(composer.moduleView as? WKWebView)
-        try #require(try await waitFor {
+        try #require(try await AppTestWait.until {
             try await main.evaluateJavaScript("FleetModules.memberJoined() && FleetModules.memberChatExpanded()") as? Bool == true
         })
         drawer.setPlaneView(WKWebView(frame: .zero))
@@ -122,7 +113,7 @@ struct FloatingChatLayoutTests {
                 new DragEvent(type, {bubbles:true,cancelable:true,dataTransfer:transfer})));
             """, arguments: ["content": content], in: nil, contentWorld: .page)
         try #require(accepted as? Bool == true)
-        try #require(try await waitFor {
+        try #require(try await AppTestWait.until {
             try await web.evaluateJavaScript("""
                 [...document.querySelectorAll('.attach-chip:not(.saving):not(.failed) .attach-name')]
                   .some(el => el.textContent === 'upper-edge.txt')

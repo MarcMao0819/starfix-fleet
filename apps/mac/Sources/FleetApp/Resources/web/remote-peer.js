@@ -92,6 +92,7 @@
     pushing: ['推送中…', 'Pushing…'],
     pushResult: ['推送：{text}', 'Update push: {text}'],
     pushHistory: ['推送记录', 'Update history'],
+    releaseLabel: ['{version}（{build}）', '{version} ({build})'],
     pushHistoryBuild: ['版本 {build}：{text}', 'Build {build}: {text}'],
     pending: ['{n} 条汇报待投', '{n} reports waiting to be delivered'],
     pendingOne: ['1 条汇报待投', '1 report waiting to be delivered'],
@@ -144,6 +145,11 @@
     '只接受给某位成员发一句话', '发话缺了该有的字段', '这句话里有不能发的控制符',
     '这句话太长', '钥匙对不上', '要写明发给谁、发什么', '这个请求号已经用过', '清单里没有这个人',
   ]);
+  function releaseLabel(build, version) {
+    if (!build) return t('unknown');
+    return typeof version === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)
+      ? t('releaseLabel', {version, build}) : build;
+  }
   const lang = () => (window.Fleet?.state?.lang === 'en' ? 1 : 0);
   const t = (key, values = {}) => COPY[key][lang()].replace(/\{(\w+)\}/g, (_, name) => String(values[name] ?? ''));
   // Long hexadecimal runs look like fingerprints; show only the first 8 characters.
@@ -221,7 +227,10 @@
     say.className = 'peer-say';
     const release = peer.release || '';
     // The narrow rail must keep both build numbers; the full wording goes to the tooltip and the accessible name.
-    const builds = {remote: data.version ?? t('unknown'), release: release || t('unknown')};
+    const builds = {
+      remote: releaseLabel(data.version, data.app_version),
+      release: releaseLabel(release, peer.release_version)
+    };
     const push = button(t('pushShort', builds), () => send('remotePeerPush', {host: host.id}));
     push.className = 'peer-push';
     push.title = t('push', builds);
@@ -257,7 +266,7 @@
       for (const row of pushes) {
         const text = codeText(row.code);
         const build = row.preview || '';
-        log.append(note(el, /^[1-9][0-9]{0,8}$/.test(build) ? t('pushHistoryBuild', {build, text}) : text));
+        log.append(note(el, /^[1-9][0-9]{0,8}$/.test(build) ? t('pushHistoryBuild', {build: releaseLabel(build, row.app_version), text}) : text));
       }
       root.append(log);
     }

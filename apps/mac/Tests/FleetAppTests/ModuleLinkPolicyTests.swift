@@ -15,6 +15,11 @@ private final class PolicySpy: NSObject, WKNavigationDelegate {
 
     let target: WKNavigationDelegate
     var events: [Event] = []
+    var finished: WKNavigation?
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        finished = navigation
+    }
 
     init(target: WKNavigationDelegate) {
         self.target = target
@@ -41,15 +46,6 @@ private final class PolicySpy: NSObject, WKNavigationDelegate {
 @Suite("ModuleWindows Link Policy", .serialized)
 @MainActor
 struct ModuleLinkPolicyTests {
-    private func waitUntil(_ predicate: () async throws -> Bool, timeout: TimeInterval = 10) async throws -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if try await predicate() { return true }
-            try await Task.sleep(for: .milliseconds(30))
-        }
-        return false
-    }
-
     @Test("子视图点击 fleet-delivery 与外链按主窗口规则办，about 与非法导航照旧拦")
     func childWebViewLinkPolicy() async throws {
         _ = NSApplication.shared
@@ -95,14 +91,16 @@ struct ModuleLinkPolicyTests {
         child.navigationDelegate = spy
 
         // about:blank existing rule: non-reload -> allow, reload -> cancel
-        child.load(URLRequest(url: URL(string: "about:blank")!))
-        try #require(try await waitUntil { spy.events.contains { $0.url?.absoluteString == "about:blank" } && !child.isLoading })
+        let blank = try #require(child.load(URLRequest(url: URL(string: "about:blank")!)))
+        try #require(try await AppTestWait.until {
+            spy.finished === blank && !child.isLoading && spy.events.contains { $0.url?.absoluteString == "about:blank" }
+        })
         let aboutLoad = try #require(spy.events.last { $0.url?.absoluteString == "about:blank" })
         #expect(aboutLoad.type != .reload && aboutLoad.policy == .allow)
 
         let beforeReload = spy.events.count
         child.reload()
-        try #require(try await waitUntil { spy.events.count > beforeReload })
+        try #require(try await AppTestWait.until { spy.events.count > beforeReload })
         let reloadEvent = try #require(spy.events.dropFirst(beforeReload).first)
         #expect(reloadEvent.type == .reload && reloadEvent.policy == .cancel)
 
@@ -128,14 +126,14 @@ struct ModuleLinkPolicyTests {
             `;
             true
             """)
-        try #require(try await waitUntil {
+        try #require(try await AppTestWait.until {
             (try? await child.evaluateJavaScript("Boolean(document.getElementById('sub')?.contentDocument?.getElementById('subok'))")) as? Bool == true
         })
 
         // Non-linkActivated fleet-delivery must not open
         let beforeProgDelivery = spy.events.count
         _ = try await child.evaluateJavaScript("window.location.href = 'fleet-delivery:\(okPath)'; true")
-        try #require(try await waitUntil { spy.events.count > beforeProgDelivery })
+        try #require(try await AppTestWait.until { spy.events.count > beforeProgDelivery })
         let progDelivery = try #require(spy.events.dropFirst(beforeProgDelivery).first)
         #expect(progDelivery.type != .linkActivated && progDelivery.policy == .cancel)
         #expect(openedFiles.isEmpty)
@@ -143,7 +141,7 @@ struct ModuleLinkPolicyTests {
         // Non-linkActivated https must not open externally
         let beforeProgHttps = spy.events.count
         _ = try await child.evaluateJavaScript("window.location.href = 'https://example.invalid/auto'; true")
-        try #require(try await waitUntil { spy.events.count > beforeProgHttps })
+        try #require(try await AppTestWait.until { spy.events.count > beforeProgHttps })
         let progHttps = try #require(spy.events.dropFirst(beforeProgHttps).first)
         #expect(progHttps.type != .linkActivated && progHttps.policy == .cancel)
         #expect(openedExternal.isEmpty)
@@ -151,7 +149,7 @@ struct ModuleLinkPolicyTests {
         // Subframe click on fleet-delivery must not open
         let beforeSub = spy.events.count
         _ = try await child.evaluateJavaScript("document.getElementById('sub').contentDocument.getElementById('subok').click(); true")
-        try #require(try await waitUntil { spy.events.count > beforeSub })
+        try #require(try await AppTestWait.until { spy.events.count > beforeSub })
         let subEvent = try #require(spy.events.dropFirst(beforeSub).first)
         #expect(!subEvent.isMainFrame && subEvent.policy == .cancel)
         #expect(openedFiles.isEmpty)
@@ -160,7 +158,7 @@ struct ModuleLinkPolicyTests {
         for id in ["missing", "exec", "md"] {
             let before = spy.events.count
             _ = try await child.evaluateJavaScript("document.getElementById('\(id)').click(); true")
-            try #require(try await waitUntil { spy.events.count > before })
+            try #require(try await AppTestWait.until { spy.events.count > before })
             #expect(spy.events.dropFirst(before).first?.policy == .cancel)
         }
         #expect(openedFiles.isEmpty)
@@ -168,7 +166,7 @@ struct ModuleLinkPolicyTests {
         // Valid main-frame user click on fleet-delivery opens once via shared bridge opener and returns cancel
         let beforeOk = spy.events.count
         _ = try await child.evaluateJavaScript("document.getElementById('ok').click(); true")
-        try #require(try await waitUntil { spy.events.count > beforeOk })
+        try #require(try await AppTestWait.until { spy.events.count > beforeOk })
         let okEvent = try #require(spy.events.dropFirst(beforeOk).first)
         #expect(okEvent.type == .linkActivated && okEvent.isMainFrame && okEvent.policy == .cancel)
         #expect(openedFiles.map(\.path) == [html.resolvingSymlinksInPath().path])
@@ -177,7 +175,7 @@ struct ModuleLinkPolicyTests {
         for (id, expected) in [("https", "https://example.invalid/report"), ("http", "http://example.invalid/info")] {
             let before = spy.events.count
             _ = try await child.evaluateJavaScript("document.getElementById('\(id)').click(); true")
-            try #require(try await waitUntil { spy.events.count > before })
+            try #require(try await AppTestWait.until { spy.events.count > before })
             let ev = try #require(spy.events.dropFirst(before).first)
             #expect(ev.type == .linkActivated && ev.policy == .cancel)
             #expect(openedExternal.last?.absoluteString == expected)
@@ -187,13 +185,13 @@ struct ModuleLinkPolicyTests {
         // mailto: link click cancels without opening; direct file:// navigation cancels without opening
         let beforeMailto = spy.events.count
         _ = try await child.evaluateJavaScript("document.getElementById('mailto').click(); true")
-        try #require(try await waitUntil { spy.events.count > beforeMailto })
+        try #require(try await AppTestWait.until { spy.events.count > beforeMailto })
         let mailtoEvent = try #require(spy.events.dropFirst(beforeMailto).first)
         #expect(mailtoEvent.type == .linkActivated && mailtoEvent.policy == .cancel)
 
         let beforeFile = spy.events.count
         child.load(URLRequest(url: URL(string: "file:///tmp/other.html")!))
-        try #require(try await waitUntil { spy.events.count > beforeFile })
+        try #require(try await AppTestWait.until { spy.events.count > beforeFile })
         #expect(spy.events.dropFirst(beforeFile).first?.policy == .cancel)
         #expect(openedFiles.count == 1)
         #expect(openedExternal.count == 2)
@@ -234,7 +232,7 @@ struct ModuleLinkPolicyTests {
         defer { FloatingAppActivation.performActivate = activate }
 
         func renderSampleReply(in targetWeb: WKWebView, externalURL: String) async throws {
-            try #require(try await waitUntil {
+            try #require(try await AppTestWait.until {
                 let text = (try? await targetWeb.evaluateJavaScript("document.getElementById('memberName')?.textContent || ''")) as? String
                 return text == "方案舰员"
             })
@@ -269,8 +267,25 @@ struct ModuleLinkPolicyTests {
                 return true;
                 """, arguments: args, in: nil, contentWorld: .page) as? Bool
             try #require(rendered == true)
-            try #require(try await waitUntil {
-                (try? await targetWeb.evaluateJavaScript("Boolean(document.querySelector('#memberTranscript a.chat-file'))")) as? Bool == true
+            try #require(try await AppTestWait.until {
+                try await targetWeb.callAsyncJavaScript("""
+                    const reply = document.querySelector('#memberTranscript article.chat-assistant:last-of-type');
+                    return !!reply?.querySelector('a.chat-file') &&
+                        [...reply.querySelectorAll('a')].some(a => a.getAttribute('href') === extURL);
+                    """, arguments: ["extURL": externalURL], in: nil, contentWorld: .page) as? Bool == true
+            })
+        }
+
+        // 浮窗重排会替换对话节点。查找和点击在同一轮脚本内完成，只在尚未点到时重查。
+        func clickReplyLink(in web: WKWebView, externalURL: String = "") async throws {
+            try #require(try await AppTestWait.until {
+                try await web.callAsyncJavaScript("""
+                    const links = document.querySelectorAll('#memberTranscript a');
+                    const link = [...links].find(a => url ? a.getAttribute('href') === url : a.matches('.chat-file'));
+                    if (!link) return false;
+                    link.click();
+                    return true;
+                    """, arguments: ["url": externalURL], in: nil, contentWorld: .page) as? Bool == true
             })
         }
 
@@ -313,17 +328,17 @@ struct ModuleLinkPolicyTests {
             let client = ClientWindow(env: env, moduleDefaults: defaults, moduleDisplays: { [screen] },
                                       openDeliveredFile: { openedFiles.append($0); return true })
             defer { client.modules.load(reset: true); client.teardown() }
-            try #require(try await waitUntil { client.bridge.pageLoaded })
+            try #require(try await AppTestWait.until { client.bridge.pageLoaded })
             client.selectChat(key: "crew1", name: "方案舰员")
             let mainWeb = try #require(client.bridge.webView)
-            try #require(try await waitUntil {
+            try #require(try await AppTestWait.until {
                 (try? await mainWeb.evaluateJavaScript("Boolean(window.FleetChat && document.getElementById('memberTranscript'))")) as? Bool == true
             })
             try await renderSampleReply(in: mainWeb, externalURL: "https://example.invalid/main")
             try await verifyMarkdownRendering(in: mainWeb)
 
-            _ = try await mainWeb.evaluateJavaScript("document.querySelector('#memberTranscript a.chat-file').click(); true")
-            try #require(try await waitUntil { !openedFiles.isEmpty })
+            try await clickReplyLink(in: mainWeb)
+            try #require(try await AppTestWait.until { !openedFiles.isEmpty })
             #expect(openedFiles.map(\.path) == [resolvedHTML])
         }
 
@@ -355,11 +370,11 @@ struct ModuleLinkPolicyTests {
                 modules.load(reset: true)
                 client.teardown()
             }
-            try #require(try await waitUntil { client.bridge.pageLoaded && modules.composerGroup.count == 3 })
+            try #require(try await AppTestWait.until { client.bridge.pageLoaded && modules.composerGroup.count == 3 })
             client.presentPreferredSurface()
             client.openMemberSurface(key: "crew1", name: "方案舰员")
             let mainWeb = try #require(client.bridge.webView)
-            try #require(try await waitUntil {
+            try #require(try await AppTestWait.until {
                 (try? await mainWeb.evaluateJavaScript("FleetModules.memberJoined() && FleetModules.memberChatExpanded() && Boolean(window.FleetChat)")) as? Bool == true
             })
             let chatPanel = try #require(modules.panels["member"])
@@ -381,21 +396,19 @@ struct ModuleLinkPolicyTests {
                     quotaPanel.setFrame(CGRect(x: box.minX, y: box.minY - 28, width: box.width, height: 28), display: true)
                 }
                 drawer.placeDock()
-                try await Task.sleep(for: .milliseconds(350))
+                for window in [chatPanel, composerPanel, quotaPanel, drawer] { window.displayIfNeeded() }
+                CATransaction.flush()
                 let out = shotsDir.appendingPathComponent("floating-chat-links.png")
                 PreviewCapture.captureOwnWindowsComposite([chatPanel, composerPanel, quotaPanel, drawer], to: out)
                 #expect(FileManager.default.fileExists(atPath: out.path))
             }
 
-            _ = try await chatWeb.evaluateJavaScript("document.querySelector('#memberTranscript a.chat-file').click(); true")
-            try #require(try await waitUntil { !openedFiles.isEmpty })
+            try await clickReplyLink(in: chatWeb)
+            try #require(try await AppTestWait.until { !openedFiles.isEmpty })
             #expect(openedFiles.map(\.path) == [resolvedHTML])
 
-            _ = try await chatWeb.evaluateJavaScript("""
-                [...document.querySelectorAll('#memberTranscript a')].find(a => a.getAttribute('href') === 'https://example.invalid/floating').click();
-                true
-                """)
-            try #require(try await waitUntil { !openedExternal.isEmpty })
+            try await clickReplyLink(in: chatWeb, externalURL: "https://example.invalid/floating")
+            try #require(try await AppTestWait.until { !openedExternal.isEmpty })
             #expect(openedExternal.map(\.absoluteString) == ["https://example.invalid/floating"])
 
             // Adopted popup DOM stays intact (neither click navigated away from about:blank)
@@ -423,11 +436,11 @@ struct ModuleLinkPolicyTests {
             modules.openExternalURL = { openedExternal.append($0); return true }
             defer { modules.load(reset: true); client.teardown() }
 
-            try #require(try await waitUntil { client.bridge.pageLoaded && modules.panels["member"] != nil })
+            try #require(try await AppTestWait.until { client.bridge.pageLoaded && modules.panels["member"] != nil })
             client.selectChat(key: "crew1", name: "方案舰员")
             let mainWeb = try #require(client.bridge.webView)
             let detachedChat = try #require(modules.panels["member"]?.moduleView as? WKWebView)
-            try #require(try await waitUntil {
+            try #require(try await AppTestWait.until {
                 let hasTranscript = (try? await detachedChat.evaluateJavaScript("Boolean(document.getElementById('memberTranscript'))")) as? Bool == true
                 let hasChat = (try? await mainWeb.evaluateJavaScript("Boolean(window.FleetChat)")) as? Bool == true
                 return hasTranscript && hasChat
@@ -436,15 +449,12 @@ struct ModuleLinkPolicyTests {
             try await renderSampleReply(in: detachedChat, externalURL: "https://example.invalid/detached")
             try await verifyMarkdownRendering(in: detachedChat)
 
-            _ = try await detachedChat.evaluateJavaScript("document.querySelector('#memberTranscript a.chat-file').click(); true")
-            try #require(try await waitUntil { !openedFiles.isEmpty })
+            try await clickReplyLink(in: detachedChat)
+            try #require(try await AppTestWait.until { !openedFiles.isEmpty })
             #expect(openedFiles.map(\.path) == [resolvedHTML])
 
-            _ = try await detachedChat.evaluateJavaScript("""
-                [...document.querySelectorAll('#memberTranscript a')].find(a => a.getAttribute('href') === 'https://example.invalid/detached').click();
-                true
-                """)
-            try #require(try await waitUntil { !openedExternal.isEmpty })
+            try await clickReplyLink(in: detachedChat, externalURL: "https://example.invalid/detached")
+            try #require(try await AppTestWait.until { !openedExternal.isEmpty })
             #expect(openedExternal.map(\.absoluteString) == ["https://example.invalid/detached"])
         }
     }

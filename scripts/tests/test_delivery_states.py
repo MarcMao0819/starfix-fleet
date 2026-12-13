@@ -173,15 +173,18 @@ class DispatchTests(unittest.TestCase):
         owner = "【负责人·聊天室】"
         relay = "【转述·聊天室】"
         authorized = dict(FLEET_ROOM="1", FLEET_DISPATCH_SOURCE="client", FLEET_DELIVERY_ID="room-id")
+        tail = "回话：local-say.py --room --from sample - --re room-id"
+        cases = [({}, tail), ({"FLEET_ROOM": ""}, tail), ({"FLEET_DISPATCH_SOURCE": "board"}, tail),
+                 ({"FLEET_DELIVERY_ID": ""}, tail), ({"FLEET_DELIVERY_ID": "bad/id"}, tail),
+                 ({}, ""), ({}, tail + "-other"), ({}, tail + "\n后文")]
         for transport in ("session", "tmux"):
-            for changed in ({}, {"FLEET_ROOM": ""}, {"FLEET_DISPATCH_SOURCE": "board"},
-                            {"FLEET_DELIVERY_ID": ""}, {"FLEET_DELIVERY_ID": "bad/id"}):
-                with self.subTest(transport=transport, changed=changed):
-                    args = ["--dry-run", "probe", f"\n\t {owner}\n　正文\n", owner]
+            for changed, suffix in cases:
+                with self.subTest(transport=transport, changed=changed, suffix=suffix):
+                    args = ["--dry-run", "probe", f"\n\t {owner}\n　正文\n{suffix}\n", owner]
                     result = subprocess.run(["bash", SCRIPTS / f"send-to-{transport}.sh", *args],
                                             env={**self.env, **authorized, **changed},
                                             capture_output=True, text=True, check=True)
-                    self.assertIn(f"关键词   : {relay if changed else owner}", result.stdout)
+                    self.assertIn(f"关键词   : {relay if changed or suffix != tail else owner}", result.stdout)
                     self.assertNotIn("KW_NOT_IN_MSG_ABORT", result.stdout)
             result = subprocess.run(["bash", SCRIPTS / f"send-to-{transport}.sh", "--dry-run",
                                      "probe", f"引用 {owner}\n其余原文", owner], env=self.env,

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import {runInNewContext} from 'node:vm';
 
@@ -141,4 +143,40 @@ test('事项题支持「不用答了」，关掉后展示「负责人关掉了�
   });
   assert.ok(closedCard.all().some(n => n.textContent === '负责人关掉了 · 09:15'));
   assert.equal(closedCard.all().some(n => n.textContent.includes('已答：')), false);
+});
+
+test('各线只突出非零的等人、卡住和过期数，保留在跟总数和只读摘要', () => {
+  const group = {id:'layout', name:'界面体验', active:5, waiting:2, blocked:0, overdue:1, items:[]};
+  const summary = data => api.line(data).all().filter(n => n.tag === 'small').map(n => n.textContent);
+  assert.deepEqual(summary(group), ['在跟 5', '等人 2', '过期 1']);
+  assert.deepEqual(summary({...group, waiting:0, blocked:1, overdue:0}), ['在跟 5', '卡住 1']);
+  assert.deepEqual(summary({...group, active:0, waiting:0, overdue:0}), ['在跟 0']);
+  const limited = {...group, summaryOnly:true, items:[{priority:true, title:'仅供核对'}]};
+  assert.deepEqual(summary(limited), summary(group));
+  assert.equal(api.line(limited).tag, 'div');
+  assert.equal(api.line(limited).all().some(n => n.textContent === '仅供核对'), false);
+});
+
+test('事项标题、状态和期限在长下一步之前，过期按快照判定，不把已结的旧日期标红', () => {
+  const next = '等值班组发来截图，再逐个确认。'.repeat(12);
+  const group = {id:'layout', name:'界面体验', items:[
+    {title:'排版', role:'验收组', status:'等人', due:'05-17', overdue:true, priority:true, next},
+    {title:'归档', status:'已结', due:'05-16', overdue:false},
+    {title:'等截图', status:'卡住', priority:true},
+  ]};
+  const items = api.line(group).all().filter(n => n.className === 'matter-item');
+  assert.deepEqual(items.map(n => n.firstChild.textContent), ['排版', '等截图', '归档']);
+  const facts = items[0].children[1];
+  assert.deepEqual(facts.children.map(n => n.textContent), ['验收组', '等人', '05-17 过期']);
+  assert.equal(facts.children[2].className, 'matter-due is-overdue');
+  assert.deepEqual(items[0].children[2].children.map(n => n.textContent), ['下一步', next]);
+  assert.equal(items[1].children[1].firstChild.className, 'matter-status is-blocked');
+  assert.equal(items[1].children.length, 2);
+  assert.equal(items[2].children[1].children[1].className, 'matter-due');
+  assert.equal(items[2].children[1].children[1].textContent, '05-16 到期');
+});
+
+test('深浅色主窗口里的长清单、待定题操作和下一步，窄窗刷新保留草稿且不横向溢出', () => {
+  const script = fileURLToPath(new URL('./fleet-matters-browser.py', import.meta.url));
+  execFileSync('python3', [script], {timeout:90000, stdio:'inherit'});
 });

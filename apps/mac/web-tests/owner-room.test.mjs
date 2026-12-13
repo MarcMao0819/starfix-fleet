@@ -25,6 +25,27 @@ test('the room clock floors minutes and uses a valid timestamp only', () => {
   assert.equal(waitingMinutes('bad', start), null);
 });
 
+test('queued and written room rows are reread every third poll', () => {
+  const source = readFileSync(new URL('../Sources/FleetApp/Resources/web/owner-room.js', import.meta.url), 'utf8');
+  const window = {FleetPeerChat:{panel:{}}};
+  runInNewContext(source, {window});
+  const {revisitSince} = window.FleetOwnerRoom;
+  const written = {rev: 8, delivery: {state: 'delivered', stage: 'written', evidence: 'transcript'}};
+  const queued = {rev: 4, delivery: {state: 'queued', stage: 'queued', queue: 'cli'}};
+  const settled = {rev: 6, delivery: {state: 'delivered', stage: 'delivered', evidence: 'transcript'}};
+  const old = {rev: 9, delivery: {state: 'pending-local'}};
+  const screen = {rev: 3, delivery: {state: 'unconfirmed', stage: 'unconfirmed', evidence: 'screen'}};
+  assert.equal(revisitSince(10, 1, [written, queued]), 10);
+  assert.equal(revisitSince(10, 2, [written, queued]), 10);
+  assert.equal(revisitSince(10, 3, [written]), 7);
+  assert.equal(revisitSince(10, 3, [queued]), 3);
+  assert.equal(revisitSince(10, 3, [settled]), 10);
+  assert.equal(revisitSince(10, 3, [old, written]), 7);
+  assert.equal(revisitSince(10, 6, [screen]), 2);
+  assert.equal(revisitSince(10, 3, [{rev: 5, delivery: {state: 'delivered', stage: 'unconfirmed'}}]), 10);
+  assert.equal(revisitSince(10, 3, [{rev: 2, delivery: {state: 'unconfirmed'}}]), 1);
+});
+
 test('floating composer external sends validate room state and route delivery results back to external caller', () => {
   const source = readFileSync(new URL('../Sources/FleetApp/Resources/web/owner-room.js', import.meta.url), 'utf8');
   const sentMessages = [];
@@ -123,18 +144,21 @@ test('floating composer external sends validate room state and route delivery re
     assert.equal(room.prefersRoom(member), true);
     assert.equal(room.sync(member, host), true);
     assert.equal(room.sendExternal('   ').ok, false);
+    assert.equal(room.sendExternal('收件人已经切换', 'lead-2').ok, false);
+    assert.equal(sentMessages.length, 0);
     const okRes = room.sendExternal('你好舰长');
     assert.equal(okRes.ok, true);
     assert.equal(sentMessages.at(-1).room, true);
     assert.equal(sentMessages.at(-1).to, 'lead-1');
     assert.equal(room.receipt(okRes.id, 'delivered'), true);
-    assert.deepEqual(externalEvents.at(-1), ['lead-1', 'delivered', '你好舰长', '', false]);
+    assert.deepEqual(externalEvents.at(-1), ['lead-1', 'delivered', '你好舰长', '', false, okRes.id]);
 
     const failRes = room.sendExternal('断线重试文本');
     assert.equal(room.receipt(failRes.id, 'owner-room-disabled'), true);
     assert.equal(externalEvents.at(-1)[0], 'lead-1');
     assert.equal(externalEvents.at(-1)[2], '断线重试文本');
     assert.equal(externalEvents.at(-1)[4], true);
+    assert.equal(externalEvents.at(-1)[5], failRes.id);
   } finally {
     room.sync(null);
   }
@@ -693,6 +717,48 @@ test('owner delivery is painted once while member snapshots with the same reply 
   assert.equal(ui.paints.length, 1);
   assert.equal(ui.paints[0][1].deliveryStatus, 'queued');
   assert.equal(ui.itemsNode().children.filter(node => node.dataset.seq === '3').length, 1);
+});
+
+test('room delivery follows later stages of the same receipt after the native delivery reply', async () => {
+  const source = readFileSync(new URL('../Sources/FleetApp/Resources/web/owner-room.js', import.meta.url), 'utf8');
+  const owner = {id: 'say-stage', rev: 2, at: '1999-01-02T10:00:00+08:00', from: 'owner', text: '继续'};
+  let delivery = {state: 'queued', stage: 'queued', queue: 'deferred', evidence: 'transcript'};
+  const ui = roomHarness(source, {
+    onRead(path) {
+      const since = new URLSearchParams(path.split('?')[1]).get('since');
+      return ui.page(2, since === null || Number(since) < owner.rev ? [{...owner, delivery}] : []);
+    },
+  });
+  const fields = () => {
+    const item = ui.paints.at(-1)[1];
+    return [item.deliveryStatus, item.deliveryStage, item.deliveryEvidence, item.deliveryQueue];
+  };
+  const revisit = async () => {
+    for (let i = 0; i < 3; i += 1) await [...ui.pending.values()].at(-1).fn();
+  };
+  try {
+    ui.room.sync(ui.member, ui.host);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const bubble = ui.itemsNode().children[0];
+    assert.deepEqual(fields(), ['queued', 'queued', 'transcript', 'deferred']);
+    delivery = {...delivery, queue: 'cli'};
+    await revisit();
+    assert.deepEqual(fields(), ['queued', 'queued', 'transcript', 'cli']);
+    assert.equal(ui.room.receipt(owner.id, 'delivered'), true);
+    assert.deepEqual(fields(), ['queued', 'queued', 'transcript', 'cli']);
+    delivery = {state: 'delivered', stage: 'written', evidence: 'transcript'};
+    await revisit();
+    assert.deepEqual(fields(), ['delivered', 'written', 'transcript', undefined]);
+    delivery = {state: 'unconfirmed', stage: 'unconfirmed', evidence: 'transcript'};
+    await revisit();
+    assert.deepEqual(fields(), ['unconfirmed', 'unconfirmed', 'transcript', undefined]);
+    delivery = {state: 'delivered', stage: 'delivered', evidence: 'transcript'};
+    await revisit();
+    assert.deepEqual(fields(), ['delivered', 'delivered', 'transcript', undefined]);
+    assert.deepEqual(ui.itemsNode().children, [bubble]);
+  } finally {
+    ui.room.sync(null);
+  }
 });
 
 test('a reduced-motion frame shows the whole reply and stop drops timers', async () => {

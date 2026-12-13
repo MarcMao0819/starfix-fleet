@@ -914,6 +914,210 @@ class SendConfirmationTests(unittest.TestCase):
         self.append(self.user("same user text"))
         self.assertEqual(self.confirm("later", 3), "delivered")
 
+    def codex_send(self, ident, text="same input"):
+        self.vendor = "codex"
+        with patch.object(fleet_recall, "verified_send_mark", return_value=True):
+            row = self.submit(ident, text)
+        row["target"] = "pane-" + ident
+        fleet_recall.save(self.home, row)
+        return row
+
+    def confirm_codex(self, row, elapsed=1):
+        with patch.object(terminal_receipts, "binding", return_value=row["sessionBinding"]):
+            return self.confirm(row["id"], elapsed)
+
+    def codex_mirror(self, text):
+        return {"type": "response_item", "payload": {"type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": text}]}}
+
+    def codex_submitted(self, row):
+        with patch.object(terminal_receipts, "binding", return_value=row["sessionBinding"]):
+            return send_confirmation.submitted_input(self.home, {"id": row["id"], "position": row["position"]})
+
+    def test_codex_same_text_followup_and_input_before_next_start(self):
+        for boundary in ("agent_message", "task_complete", "turn_complete"):
+            with self.subTest(boundary=boundary):
+                self.path = self.home / (boundary + ".jsonl")
+                self.append({"type": "session_meta", "payload": {"id": "sess-A"}})
+                self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "T1"}})
+                first = self.codex_send(boundary + "-first", "继续")
+                self.append(self.user("继续"))
+                if boundary == "agent_message":
+                    self.append(self.codex_mirror("继续"))
+                self.assertEqual(self.confirm_codex(first), "delivered")
+                self.append({"type": "event_msg", "payload": {"type": boundary, "turn_id": "T1"}})
+                if boundary != "agent_message":
+                    self.append({"type": "turn_context", "payload": {}})
+                second = self.codex_send(boundary + "-second", "继续")
+                if boundary == "agent_message":
+                    self.append(self.user("继续"))
+                self.append(self.codex_mirror("继续"))
+                self.assertEqual((self.codex_submitted(second), self.confirm_codex(second),
+                                  self.confirm_codex(second, 65)), (True, "delivered", "delivered"))
+                mark = fleet_recall.load(self.home, second["id"])["position"]
+                self.assertIsNone(mark["turn"])
+                self.assertEqual(mark["codexOffsets"][0], second["position"]["offset"])
+
+    def test_codex_new_offsets_with_same_turn_and_digest_allow_two_occurrences(self):
+        first = self.codex_send("two-first")
+        second = self.codex_send("two-second")
+        self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "T1"}})
+        self.append(self.user("same input"))
+        self.append(self.codex_mirror("same input"))
+        self.assertEqual(self.confirm_codex(first), "delivered")
+        self.assertEqual(self.confirm_codex(second), "written")
+        self.append(self.user("same input"))
+        self.append(self.codex_mirror("same input"))
+        self.assertEqual(self.confirm_codex(second), "delivered")
+        a, b = (fleet_recall.load(self.home, r["id"]) for r in (first, second))
+        self.assertEqual(a["confirmTake"], b["confirmTake"])
+        self.assertTrue(set(a["position"]["codexOffsets"]).isdisjoint(b["position"]["codexOffsets"]))
+
+    def test_codex_no_turn_interleaved_mirror_is_only_one_input(self):
+        for split, gap in ((False, 1), (True, 8)):
+            with self.subTest(split=split, gap=gap):
+                self.path = self.home / f"interleaved-{gap}.jsonl"
+                self.append({"type": "session_meta", "payload": {"id": "sess-A"}})
+                first = self.codex_send(f"i1-{gap}")
+                second = self.codex_send(f"i2-{gap}")
+                a, b = self.user("same input"), self.codex_mirror("same input")
+                self.append(b if split else a)
+                if split:
+                    self.assertEqual(self.confirm_codex(first), "delivered")
+                    self.assertEqual(self.confirm_codex(second), "written")
+                self.append({"type": "turn_context", "payload": {}})
+                for _ in range(gap - 1):
+                    self.append({"type": "event_msg", "payload": {"type": "token_count"}})
+                self.append(a if split else b)
+                self.assertEqual(self.confirm_codex(first), "delivered")
+                self.assertEqual(self.confirm_codex(second), "written")
+                self.append(b if split else a)
+                self.append({"type": "turn_context", "payload": {}})
+                self.append(a if split else b)
+                self.assertEqual(self.confirm_codex(second), "delivered")
+
+    def test_codex_mirrors_stop_at_user_turn_or_gap_limit(self):
+        for boundary in ("task_started", "turn_started", "task_complete", "turn_complete", "user", "gap"):
+            with self.subTest(boundary=boundary):
+                self.path = self.home / f"separate-{boundary}.jsonl"
+                self.path.touch()
+                first = self.codex_send("left-" + boundary)
+                second = self.codex_send("right-" + boundary)
+                self.append(self.user("same input"))
+                if boundary == "user":
+                    self.append(self.user("other input"))
+                elif boundary == "gap":
+                    for _ in range(9):
+                        self.append({"type": "turn_context", "payload": {}})
+                else:
+                    self.append({"type": "event_msg", "payload": {"type": boundary, "turn_id": "T2"}})
+                start = self.path.stat().st_size
+                self.append(self.codex_mirror("same input"))
+                self.assertEqual(self.confirm_codex(first), "delivered")
+                self.assertEqual(self.confirm_codex(second), "delivered")
+                self.assertEqual(fleet_recall.load(self.home, second["id"])["position"]["codexOffsets"], [start])
+
+    def test_codex_legacy_claim_guards_current_mirror_but_not_next_input(self):
+        self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "T1"}})
+        first = self.codex_send("legacy-first")
+        self.append(self.user("same input"))
+        self.assertEqual(self.confirm_codex(first), "delivered")
+        saved = fleet_recall.load(self.home, first["id"])
+        saved["position"].pop("codexOffsets")
+        fleet_recall.save(self.home, saved)
+        second = self.codex_send("legacy-second")
+        self.append({"type": "turn_context", "payload": {}})
+        self.append(self.codex_mirror("same input"))
+        self.assertFalse(self.codex_submitted(second))
+        self.assertEqual(self.confirm_codex(second), "written")
+        self.append({"type": "event_msg", "payload": {"type": "task_complete", "turn_id": "T1"}})
+        self.append(self.user("same input"))
+        self.assertEqual(self.confirm_codex(second), "delivered")
+        self.assertIsNone(fleet_recall.load(self.home, second["id"])["position"]["turn"])
+
+    def test_codex_bookmarks_straddle_turn_start_in_either_claim_order(self):
+        for order in (0, 1):
+            self.path = self.home / f"turn-{order}.jsonl"
+            self.path.touch()
+            before = self.codex_send(f"r1-{order}")
+            self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "T1"}})
+            self.assertEqual(self.confirm_codex(before), "written")
+            after = self.codex_send(f"r2-{order}")
+            self.append(self.user("same input"))
+            winner, other = (before, after) if not order else (after, before)
+            self.assertEqual(self.confirm_codex(winner), "delivered")
+            self.assertEqual(self.confirm_codex(other), "written")
+            self.assertEqual(fleet_recall.load(self.home, winner["id"])["confirmTake"][2], "T1")
+            self.append({"type": "event_msg", "payload": {"type": "turn_started", "turn_id": "T2"}})
+            self.append(self.user("same input"))
+            self.assertEqual(self.confirm_codex(other), "delivered")
+
+    def test_codex_no_turn_mirrors_in_one_or_two_polls_only_count_once(self):
+        event = {"type": "event_msg", "payload": {"type": "user_message", "message": "same input"}}
+        mirror = self.codex_mirror("same\ninput")
+        for split in (False, True):
+            self.path = self.home / f"mirror-{split}.jsonl"
+            self.path.touch()
+            first = self.codex_send(f"m1-{split}")
+            second = self.codex_send(f"m2-{split}")
+            a, b = (mirror, event) if split else (event, mirror)
+            self.append(a)
+            if split:
+                self.assertEqual(self.confirm_codex(first), "delivered")
+                self.assertEqual(self.confirm_codex(second), "written")
+            self.append(b)
+            self.assertEqual(self.confirm_codex(first), "delivered")
+            self.assertEqual(self.confirm_codex(second), "written")
+            self.append(a)
+            self.append(b)
+            self.assertEqual(self.confirm_codex(second), "delivered")
+
+    def test_codex_live_take_rechecks_another_terminal_under_the_file_lock(self):
+        self.vendor = "codex"
+        body = "one input on a moved terminal"
+        with patch.object(fleet_recall, "verified_send_mark", return_value=True):
+            row = self.submit("current", body)
+        self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "turn-one"}})
+        self.append(self.user(body))
+        mark = row["position"]
+        lock = f"codex-take:{mark['dev']}:{mark['ino']}"
+        with fleet_recall.sender_lock(self.home, lock, wait=0):
+            self.assertEqual(self.confirm("current", 1), "written")
+        position, _, taken = send_confirmation.observe(self.home, row, [])
+        other = dict(row, id="previous", target="other", stage="delivered", status="delivered",
+                     position=position, confirmTake=taken)
+        fleet_recall.save(self.home, other)
+        self.assertFalse(send_confirmation.record_take(self.home, row, position, taken))
+        self.assertEqual(fleet_recall.load(self.home, "current"), row)
+        self.append({"type": "event_msg", "payload": {"type": "turn_started", "turn_id": "turn-two"}})
+        self.append(self.user(body))
+        self.assertEqual(self.confirm("current", 2), "delivered")
+        self.assertEqual(fleet_recall.load(self.home, "current")["confirmTake"][2], "turn-two")
+
+    def test_codex_locked_recheck_sees_offset_claim_for_turn_and_reverse(self):
+        for saved_turn in (False, True):
+            self.path = self.home / f"claims-{saved_turn}.jsonl"
+            self.path.touch()
+            row = self.codex_send(f"live-{saved_turn}")
+            self.append({"type": "event_msg", "payload": {"type": "task_started", "turn_id": "one"}})
+            offset = self.path.stat().st_size
+            self.append(self.user(row["text"]))
+            mark, _, take = send_confirmation.observe(self.home, row, [])
+            self.assertEqual(mark["codexOffsets"], [offset])
+            old = dict(row, id=f"taken-{saved_turn}", target="previous", stage="delivered", status="delivered",
+                       position=mark, confirmTake=list(take))
+            if saved_turn:
+                take[2] = offset
+            else:
+                old["confirmTake"][2] = offset
+                old["position"] = None
+            fleet_recall.save(self.home, old)
+            self.assertFalse(send_confirmation.record_take(self.home, row, mark, take))
+            with patch.object(terminal_receipts, "binding", return_value=row["sessionBinding"]):
+                prepared = {"id": row["id"], "position": row["position"]}
+                self.assertFalse(send_confirmation.submitted_input(self.home, prepared))
+            self.assertEqual(fleet_recall.load(self.home, row["id"]), row)
+
     def test_supplementary_enter_check_only_accepts_input_after_the_position(self):
         self.append(self.user("message still drawn in composer"))
         row = self.submit("check-before-enter", "message still drawn in composer")
@@ -976,11 +1180,19 @@ class SendConfirmationTests(unittest.TestCase):
                "FLEET_RECEIPT_CONTEXT": "{}", "FLEET_SEND_PREPARED": "{}"}
         with patch.dict(os.environ, env):
             for status in ("delivered", "unconfirmed"):
-                ident = fleet_recall.record(self.home, "tmux", "seat", "kimi", "screen only", "client",
-                                            status, status=status, outcome=status)
-                row = fleet_recall.load(self.home, ident)
-                self.assertEqual((row["stage"], row["evidence"], row["room"]), (status, "screen", True))
-                self.assertEqual(self.confirm(ident, 180), status)
+                for valid in (True, False):
+                    ident = status if valid else status + "-other"
+                    text = f"【负责人·聊天室】\n正文\n回话：local-say.py --room --from sample - --re {status}"
+                    with self.subTest(ident=ident), patch.dict(os.environ, FLEET_DELIVERY_ID=ident):
+                        fleet_recall.record(self.home, "tmux", "seat", "kimi", text, "client",
+                                            ident, status=status, outcome=status)
+                        row = fleet_recall.load(self.home, ident)
+                        self.assertEqual((row["stage"], row["evidence"], row["room"]), (status, "screen", valid))
+                        self.assertEqual(self.confirm(ident, 180), status)
+                with self.subTest(case="预提交", status=status), patch.dict(os.environ, FLEET_DELIVERY_ID="pre-" + status):
+                    prepared = send_confirmation.prepare_submission(self.home, "tmux", "seat", "kimi", text,
+                                                                     "client", "pre-" + status, {})
+                    self.assertIs(fleet_recall.load(self.home, prepared["id"])["room"], False)
 
     def test_definite_refusal_discards_the_pre_submit_receipt(self):
         context = fleet_recall.receipt_context(self.home, "tmux", "seat", self.vendor, None)

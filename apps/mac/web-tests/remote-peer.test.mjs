@@ -144,6 +144,17 @@ test('PEER-SEC-FE: registered card shows live state, builds, pending reports and
   assert.deepEqual(plain(t.sent.at(-1)), { type: 'remotePeerPush', host: 'h1' });
 });
 
+test('推送按钮和历史同时保留版本号与构建号', () => {
+  const t = mount();
+  t.update({ members: ROSTER, version: 1070, app_version: '3.4.4' });
+  const log = [{dir: 'push', code: 'prompted', preview: '1075', app_version: '3.4.3'}];
+  t.update({peer: {...PEER, release_version: '3.4.5', secretary: {key: 'sec', name: '书记甲'}, log}});
+  const push = t.find(t.card(), e => e.className === 'peer-push');
+  assert.equal(push.textContent, '推送更新 3.4.4（1070） → 3.4.5（1076）');
+  assert.equal(push.attributes['aria-label'], push.title);
+  assert.match(t.text(t.card()), /3.4.3（1075）/);
+});
+
 test('PEER-SEC-FE: offline backoff and a missing release build are explained, push stays disabled', () => {
   const t = mount();
   t.update({ error: '已断开' });

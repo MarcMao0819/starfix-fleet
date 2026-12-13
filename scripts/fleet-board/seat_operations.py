@@ -17,7 +17,7 @@ REQUEST_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 MEMBER = re.compile(r"[a-z0-9-]+")
 CLI = Path(__file__).resolve().parents[1] / "fleet-member.py"
 REASONS = {None, "member_missing", "binding_required", "unsupported_backend", "not_claude",
-           "turn_busy", "background_task", "draft", "interactive", "not_foreground", "state_unknown",
+           "turn_busy", "background_task", "scheduled_task", "draft", "interactive", "not_foreground", "state_unknown",
            "operation_in_progress", "pro_unavailable", "binding_changed", "startup_failed",
            "verification_failed", "recovery_failed"}
 CODES = {"OK", "ALREADY", "SKIP_BUSY", "NOT_FOUND", "UNSUPPORTED", "SKIP_BIG", "FAILED"}

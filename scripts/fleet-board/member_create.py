@@ -17,9 +17,10 @@ SKILL = SCRIPTS.parent / "skill"
 PLACEHOLDER = re.compile(r"\{\{([a-z]+)\}\}")
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
-from lib.codex_config import DISABLED_DESKTOP_TOOLS  # noqa: E402
+from lib.codex_config import DISABLED_DESKTOP_TOOLS, desktop_tools  # noqa: E402
 import vendor_label  # noqa: E402
 from lib import opencode_profiles
+from sessions.agents import claude_default_model
 
 ROLES = ("captain", "deputy", "crew")
 PROGRAMS = ("claude", "codex", "glm", "minimax", "cursor-agent", "agy", "opencode")
@@ -105,14 +106,7 @@ CODEX_EFFORTS = ("minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 
 
 def _claude_default_efforts():
-    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    configured = ""
-    try:
-        data = json.loads((config_dir / "settings.json").read_bytes())
-        if isinstance(data, dict) and isinstance(data.get("model"), str):
-            configured = data["model"].strip().casefold()
-    except (OSError, ValueError):
-        pass
+    configured = claude_default_model()
     if "haiku" in configured:
         return []
     if "opus" in configured:
@@ -322,7 +316,7 @@ def precheck(body, catalog=None):
         else:
             argv.extend(["--effort", effort])
     if uses_codex:
-        argv.extend(DISABLED_DESKTOP_TOOLS)
+        argv.extend(desktop_tools(_codex_home(), cwd, vendor))
     return dict(name=name, role=role, vendor=vendor, profile=profile, seat=seat, captain=body.get("captain"),
                 model=model, effort=effort, cwd=cwd, brief=body.get("brief"), command=shlex.join(argv))
 

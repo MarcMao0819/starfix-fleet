@@ -100,19 +100,39 @@ window.FleetMatters = (() => {
   }
   function item(row) {
     const n = el('div', null, 'matter-item');
-    n.append(el('p', row.title), el('p', [row.role, row.status && tr(row.status), row.next, row.due && row.due + ' ' + tr('到期')].filter(Boolean).join(' · '), 'matter-meta'));
+    const title = el('p', row.title, 'matter-title');
+    n.append(title);
+    const facts = el('p', null, 'matter-facts');
+    if (row.role) facts.append(el('span', row.role));
+    if (row.status) {
+      const tone = row.status === '卡住' ? ' is-blocked' : row.status === '等人' ? ' is-waiting' : '';
+      facts.append(el('span', tr(row.status), 'matter-status' + tone));
+    }
+    if (row.due) {
+      const due = row.due + ' ' + tr(row.overdue ? '过期' : '到期');
+      facts.append(el('span', due, row.overdue ? 'matter-due is-overdue' : 'matter-due'));
+    }
+    if (facts.firstChild) n.append(facts);
+    if (row.next) {
+      const step = el('p', null, 'matter-step');
+      step.append(el('span', tr('下一步'), 'matter-step-label'), el('span', row.next));
+      n.append(step);
+    }
     if (row.reviewPending) {
       const badge = el('small', tr('有更新，待书记核'), 'matter-review-pending');
       const clock = row.releasedAt?.match(/T(\d\d:\d\d)/)?.[1];
       badge.title = clock
         ? tr('显示的是 {time} 放行时的内容').replace('{time}', clock)
         : tr('显示的是上次放行时的内容，旧记录未记时刻');
-      n.firstChild.append(badge);
+      title.append(badge);
     }
     return n;
   }
   function line(group) {
-    const heading = [el('b', group.name), el('small', tr('在跟') + ' ' + group.active + ' · ' + tr('等人') + ' ' + group.waiting + ' · ' + tr('卡住') + ' ' + group.blocked + ' · ' + tr('过期') + ' ' + group.overdue)];
+    const heading = [el('b', group.name), el('small', tr('在跟') + ' ' + group.active, 'matter-count')];
+    for (const [key, label] of [['waiting', '等人'], ['blocked', '卡住'], ['overdue', '过期']]) {
+      if (group[key] > 0) heading.push(el('small', tr(label) + ' ' + group[key], 'matter-count is-' + key));
+    }
     if (group.summaryOnly) {
       const row = el('div', null, 'matter-line matter-summary');
       row.append(...heading);

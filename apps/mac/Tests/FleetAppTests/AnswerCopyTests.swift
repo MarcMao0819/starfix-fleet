@@ -14,7 +14,17 @@ struct AnswerCopyTests {
             let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
             env = try FleetEnv.load(["FLEET_HOME":home.path, "FLEET_SCRIPTS_DIR":home.path, "FLEET_TMUX":"/bin/sh"])
-            let roster = #"{"lead":{"name":"库存舰长","backend":"tmux"},"sec":{"name":"书记","role":"secretary","backend":"tmux"}}"#
+            let roster = #"""
+            {
+              "lead":{"name":"库存舰长","backend":"tmux"},
+              "sec":{"name":"书记","role":"secretary","backend":"tmux"},
+              "parent":{"role":"captain","backend":"tmux"},
+              "worker":{"role":"crew","captain":"parent","backend":"tmux"},
+              "alone":{"role":"crew","backend":"tmux"},
+              "lost":{"role":"crew","captain":"gone","backend":"tmux"},
+              "peer":{"role":"crew","captain":"worker","backend":"tmux"}
+            }
+            """#
             try Data(roster.utf8).write(to: env.fleetTable)
             let script = """
             echo "$2" >> "$FLEET_HOME/windows"
@@ -40,6 +50,69 @@ struct AnswerCopyTests {
         }
     }
 
+    @Test func existingCrewQuestionSendsOnlyToCaptain() async throws {
+        let j = try Journal()
+        defer { j.cleanup() }
+        #expect(await j.answer("worker"))
+        #expect(try j.windows() == ["parent"])
+        let rows = try j.rows()
+        #expect(rows.first?["asker"] as? String == "worker")
+        #expect(rows.first?["targets"] as? [String:String] == ["parent":"unconfirmed"])
+        #expect(rows.last?["target"] as? String == "parent")
+        #expect(rows.last?["status"] as? String == "delivered")
+        #expect(!FileManager.default.fileExists(atPath: j.folder.path))
+    }
+
+    @Test(arguments: ["alone", "lost", "peer"])
+    func crewWithoutRegisteredLeadKeepsAnswerInJournal(key: String) async throws {
+        let j = try Journal()
+        defer { j.cleanup() }
+        #expect(await j.answer(key))
+        let rows = try j.rows()
+        #expect(rows.count == 1)
+        #expect(rows.first?["text"] as? String == "第一批")
+        #expect(rows.first?["targets"] as? [String:String] == [:])
+        #expect(!FileManager.default.fileExists(atPath: j.home.appendingPathComponent("windows").path))
+        #expect(!FileManager.default.fileExists(atPath: j.folder.path))
+    }
+
+    @Test func retryOldCrewReceiptNeverSendsToCrewOrFallsBackToSecretary() async throws {
+        let j = try Journal()
+        defer { j.cleanup() }
+        let folder = j.home.appendingPathComponent("matters")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let old = #"{"kind":"answer","id":"stock","asker":"worker","text":"第一批","token":"old","targets":{"worker":"failed"}}"#
+        try Data((old + "\n").utf8).write(to: folder.appendingPathComponent("owner.jsonl"))
+        try Data("FAILED".utf8).write(to: j.home.appendingPathComponent("parent.result"))
+        #expect(await !j.answer("worker", previous: "old"))
+        #expect(try j.windows() == ["parent"])
+        let token = try #require(j.rows().last?["token"] as? String)
+        try Data("DELIVERED".utf8).write(to: j.home.appendingPathComponent("parent.result"))
+        #expect(await j.answer("worker", previous: token))
+        #expect(try j.windows() == ["parent", "parent"])
+        #expect(!FileManager.default.fileExists(atPath: j.folder.path))
+    }
+
+    @Test(arguments: ["worker", "alone"])
+    func crewSupplementUsesTheSameDestinationAsTheJournal(key: String) async throws {
+        let j = try Journal()
+        defer { j.cleanup() }
+        let body = ["id":"stock", "member":key, "text":"第一批", "message":"【负责人答】核哪批 → 第一批"]
+        var sent: [String] = []
+        let saved: Bool = await withCheckedContinuation { done in
+            MatterJournal.perform(body, env: j.env, deliverSupplement: { recipient in
+                sent.append(recipient)
+                return "queued"
+            }, completed: { done.resume(returning: $0) }, refresh: { _ in })
+        }
+        #expect(saved)
+        #expect(sent == (key == "worker" ? ["parent"] : []))
+        let rows = try j.rows()
+        #expect(rows.count == 1)
+        #expect(rows.first?["targets"] as? [String:String] == (key == "worker" ? ["parent":"queued"] : [:]))
+        #expect(!FileManager.default.fileExists(atPath: j.home.appendingPathComponent("windows").path))
+    }
+
     @Test(arguments:["starfix/sf-win-addr","report/win-host","terminal-test"]) func supplementRecordsDeliveredTextOnce(id:String) async throws {
         let j = try Journal()
         defer { j.cleanup() }
@@ -49,7 +122,7 @@ struct AnswerCopyTests {
         var deliveries = 0
         func submit(_ status:String) async -> Bool {
             await withCheckedContinuation { done in
-                MatterJournal.perform(body,env:j.env,deliverSupplement:{
+                MatterJournal.perform(body,env:j.env,deliverSupplement:{ _ in
                     deliveries += 1
                     return status
                 },completed:{done.resume(returning:$0)},refresh:{ _ in })

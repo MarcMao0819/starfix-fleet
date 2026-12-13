@@ -281,7 +281,8 @@ def run(browser, lang, shots):
         tag.evaluate('node => window.originalBubble = node.closest(".peer-chat-message")')
         page.evaluate("""() => {
           const m = sent.findLast(m=>m.type==='say');
-          if (!m.room || m.to !== 'sample-lead' || m.text !== '<b>first</b>\\nx') throw new Error('wire say');
+          if (m.room !== true || !/^[A-Za-z0-9._-]{1,80}$/.test(m.id || '') ||
+              m.to !== 'sample-lead' || m.text !== '<b>first</b>\\nx') throw new Error('wire say');
           const room = rooms[m.to];
           room.rows.push(wireRow(m.to,m.id,++room.rev,'owner',m.text,'queued'));
           Fleet.deliveryResult(m.id,'queued');

@@ -19,6 +19,13 @@ enum PreviewCapture {
 
     static var requested: Bool { outputDirectory != nil }
 
+    static var sendConfirmDemo: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return requested && env["FLEET_PREVIEW_SEND_CONFIRM"] == "1" &&
+            env["FLEET_PREFERENCES_SUITE"] == "send-confirm-demo" &&
+            env["FLEET_TEST_ISOLATED"] == "1"
+    }
+
     private static var started = false
 
     static func startIfRequested(session: FleetSession) {
@@ -409,9 +416,165 @@ enum PreviewCapture {
         shot("native-orb", client.modules.composerOrb.panel)
     }
 
+    /// 只在演示偏好域、临时舰队目录和预览开关同时满足时，把四档字画进主窗口再截自己的窗口。
+    private static func captureSendConfirm(client: ClientWindow, directory: URL) async {
+        let env = ProcessInfo.processInfo.environment
+        guard sendConfirmDemo,
+              let home = env["FLEET_HOME"], !home.isEmpty,
+              let web = client.bridge.webView else { return }
+        let root = URL(fileURLWithPath: home).resolvingSymlinksInPath()
+        let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
+        guard root.path.hasPrefix(temporary + "/") || root.path.hasPrefix("/tmp/") || root.path.hasPrefix("/private/tmp/"),
+              FileManager.default.fileExists(atPath: root.appendingPathComponent("send-confirm-fixture").path) else { return }
+        if let screen = NSScreen.screens.first {
+            let vis = screen.visibleFrame
+            let width = min(880, vis.width - 80)
+            let height = min(640, vis.height - 80)
+            client.applyTargetFrame(CGRect(x: vis.maxX - width - 24, y: vis.minY + 36, width: width, height: height))
+        }
+        client.orderFront(nil)
+        func js(_ script: String) async -> Any {
+            do { return try await web.evaluateJavaScript(script) ?? NSNull() }
+            catch { return String(describing: error) }
+        }
+        var ready = false
+        for _ in 0..<40 {
+            if await js("Boolean(window.Fleet && window.BoardRequest && document.querySelector('#first[hidden]') && document.querySelector('.mrow[data-key=\"crew-a\"]'))") as? Bool == true {
+                ready = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        var evidence: [String: Any] = ["ready": ready]
+        guard ready else {
+            evidence["skipped"] = "roster"
+            writeEvidence(evidence, directory)
+            return
+        }
+        evidence["install"] = await js(sendConfirmInstall)
+        client.bridge.invoke("FleetClient", "openMember", ["key": "crew-a", "name": "舰员甲"])
+        let roomTags = "document.querySelectorAll('#ownerRoomPane:not([hidden]) .delivery-tag')"
+        _ = await js("window.Fleet.applyLang('zh')")
+        evidence["room"] = await waitTags(js, roomTags, 4)
+        captureWindow(client.windowNumber, to: directory.appendingPathComponent("room-zh.png"))
+        _ = await js("window.Fleet.applyLang('en')")
+        evidence["roomEn"] = await waitTags(js, roomTags, 4)
+        captureWindow(client.windowNumber, to: directory.appendingPathComponent("room-en.png"))
+        _ = await js("document.querySelector('.owner-room-tabs')?.children[0]?.click()")
+        try? await Task.sleep(for: .milliseconds(400))
+        evidence["memberEn"] = await js(sendConfirmMember)
+        captureWindow(client.windowNumber, to: directory.appendingPathComponent("member-en.png"))
+        _ = await js("window.Fleet.applyLang('zh')")
+        evidence["memberZh"] = await js(sendConfirmMember)
+        captureWindow(client.windowNumber, to: directory.appendingPathComponent("member-zh.png"))
+        _ = await js("window.__sendConfirmScreen = true")
+        _ = await js("document.querySelector('.owner-room-tabs')?.children[1]?.click()")
+        evidence["screenZh"] = await waitMatch(js, roomTags, "已送达（读屏）")
+        captureWindow(client.windowNumber, to: directory.appendingPathComponent("room-screen-zh.png"))
+        writeEvidence(evidence, directory)
+    }
+
+    private static func waitTags(_ js: (String) async -> Any, _ query: String, _ count: Int) async -> Any {
+        var last: Any = []
+        for _ in 0..<16 {
+            last = await js("Array.from(\(query)).map(node => node.textContent)")
+            if let rows = last as? [String], rows.count >= count, rows.allSatisfy({ !$0.isEmpty }) { return rows }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return last
+    }
+
+    private static func waitMatch(_ js: (String) async -> Any, _ query: String, _ needle: String) async -> Any {
+        var last: Any = []
+        for _ in 0..<24 {
+            last = await js("Array.from(\(query)).map(node => node.textContent)")
+            if let rows = last as? [String], rows.contains(where: { $0.contains(needle) }) { return rows }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return last
+    }
+
+    private static func writeEvidence(_ evidence: [String: Any], _ directory: URL) {
+        if let data = try? JSONSerialization.data(withJSONObject: evidence, options: [.prettyPrinted]) {
+            try? data.write(to: directory.appendingPathComponent("send-confirm-preview.json"), options: .atomic)
+        }
+    }
+
+    private static let sendConfirmInstall = #"""
+    (() => {
+      const key = 'crew-a';
+      const stages = [
+        {id:'q1', text:'第一句', stage:'queued', evidence:'transcript', queue:'deferred', state:'queued'},
+        {id:'w1', text:'第二句', stage:'written', evidence:'transcript', queue:'', state:'delivered'},
+        {id:'d1', text:'第三句', stage:'delivered', evidence:'desktop', queue:'', state:'delivered'},
+        {id:'u1', text:'第四句', stage:'unconfirmed', evidence:'transcript', queue:'', state:'unconfirmed'},
+      ];
+      window.__sendConfirmStages = stages;
+      window.__sendConfirmScreen = false;
+      const page = {
+        enabled:true, member_key:key, member_name:'舰员甲', rev:4, reset:false,
+        waiting_since:null, reply_template:'reply {re}', rows:[],
+      };
+      function rebuild() {
+        page.rows = stages.map((item, index) => ({
+          id:item.id, rev:index + 1, at:null, from:'owner', text:item.text, files:[],
+          delivery:{
+            id:item.id, state:item.state, stage:item.stage,
+            evidence: window.__sendConfirmScreen && item.stage === 'delivered' ? 'screen' : item.evidence,
+            ...(item.queue ? {queue:item.queue} : {}),
+          },
+        }));
+      }
+      rebuild();
+      window.__sendConfirmRebuild = rebuild;
+      const orig = window.BoardRequest && window.BoardRequest.fetch;
+      if (!orig) return 'no-fetch';
+      window.BoardRequest.fetch = (url, opts) => {
+        if (String(url).includes('owner-room/log')) {
+          rebuild();
+          return Promise.resolve(new Response(JSON.stringify(page), {status:200, headers:{'Content-Type':'application/json'}}));
+        }
+        return orig(url, opts);
+      };
+      return 'installed';
+    })()
+    """#
+
+    private static let sendConfirmMember = #"""
+    (() => {
+      const el = document.getElementById('memberTranscript');
+      const chat = window.FleetChat;
+      const stages = window.__sendConfirmStages || [];
+      if (!el || !chat || !stages.length) return 'missing';
+      const lang = window.Fleet.state.lang;
+      // The fixture has no transcript file. Show the surface while painting its sample receipts.
+      el.hidden = false;
+      const empty = document.getElementById('memberEmpty');
+      if (empty) empty.hidden = true;
+      chat.disposeTranscript(el);
+      chat.configureTranscript(el, {dialogueOnly:true, retainDetails:false, limit:40}, lang);
+      const items = stages.map(item => ({
+        deliveryId:item.id, recipientKey:'crew-a', text:item.text, originalText:item.text,
+        deliveryStatus:item.state, deliveryStage:item.stage,
+        deliveryEvidence:item.evidence,
+        ...(item.queue ? {deliveryQueue:item.queue} : {}),
+      }));
+      chat.syncPending(el, [], lang, items.map(item => ({...item, deliveryStatus:'queued'})), () => {}, 'crew-a');
+      chat.syncPending(el, [], lang, items, (tag, item, language) => {
+        const note = window.MemberChat.stageNote(item.deliveryStage, item.deliveryEvidence, item.deliveryQueue);
+        tag.textContent = window.Fleet.tr(note || window.MemberChat.deliveryNote(item.deliveryStatus, true), language);
+      }, 'crew-a');
+      return Array.from(el.querySelectorAll('.delivery-tag')).map(node => node.textContent);
+    })()
+    """#
+
     private static func captureAll(session: FleetSession, directory: URL) async {
         guard let client = session.previewClient,
               let drawer = session.previewDrawer else { return }
+        if sendConfirmDemo {
+            await captureSendConfirm(client: client, directory: directory)
+            return
+        }
         if ProcessInfo.processInfo.environment["FLEET_PREVIEW_MEMBER_OPERATIONS"] == "1" {
             await captureMemberOperations(session: session, client: client, drawer: drawer, directory: directory)
             return

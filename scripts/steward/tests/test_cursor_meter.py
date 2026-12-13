@@ -86,6 +86,16 @@ class CursorMeterTests(CursorLogCase):
 
 
 class CursorClearTests(CursorLogCase):
+    def test_bare_sonnet_without_cursor_window_fires_percent_line(self):
+        self.write_log([row('start', self.chat),
+                        dict(result(self.chat, 1000, 159_000), model='claude-sonnet-4-6')])
+        steward = self.build_seat()
+        steward.tick()
+        info = steward.status['seat']
+        self.assertEqual((info['window'], info['used_percentage'], info['estimated']), (200_000, 80.0, False))
+        self.assertEqual(info['threshold'], {'percent': 75})
+        self.assertEqual([item[0] for item in self.sent], ['seat'])
+
     def build_seat(self):
         path = self.root / 'chat.jsonl'
         path.write_text(json.dumps({'role': 'user', 'message': {'content': [{'type': 'text', 'text': 'go'}]}}) + '\n',

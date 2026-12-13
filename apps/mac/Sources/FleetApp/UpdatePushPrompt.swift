@@ -6,11 +6,13 @@ import FleetCore
 enum UpdatePushCopy {
     /// The upstream names itself, so its 8-character fingerprint always follows the name.
     static func title(_ prompt: UpdatePushCoordinator.Prompt, language: String) -> String {
-        let local = prompt.local.map(String.init) ?? (language == "en" ? "unknown" : "未知")
+        let target = UpdateVersion.display(prompt.version, build: prompt.build, language: language)
+        let local = prompt.local.map { UpdateVersion.display(prompt.localVersion, build: $0, language: language) }
+            ?? (language == "en" ? "unknown" : "未知")
         let fp8 = HostSendStatus.fp8(prompt.fingerprint)
         return language == "en"
-            ? "\(prompt.alias) (\(fp8)) pushed a new build \(prompt.build) (this Mac: \(local))."
-            : "\(prompt.alias)（\(fp8)）推送了新版 \(prompt.build)（本机 \(local)）。"
+            ? "\(prompt.alias) (\(fp8)) pushed a new build \(target) (this Mac: \(local))."
+            : "\(prompt.alias)（\(fp8)）推送了新版 \(target)（本机 \(local)）。"
     }
 
     static func detail(language: String) -> String {

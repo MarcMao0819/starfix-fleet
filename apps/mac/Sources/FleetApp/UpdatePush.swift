@@ -11,6 +11,7 @@ struct UpdatePushRequest: Equatable, Sendable {
     let sha256: String
     let build: Int
     let requestedAt: Date
+    var version: String? = nil
 
     /// A file with a usable `request_id` can be answered even if the request is invalid.
     enum Parsed: Equatable {
@@ -30,7 +31,8 @@ struct UpdatePushRequest: Equatable, Sendable {
               let build = value["build"] as? Int, build > 0,
               let stamp = value["requested_at"] as? String, let requestedAt = stampDate(stamp) else { return .invalid(id, reason: "invalid") }
         return .request(UpdatePushRequest(requestID: id, alias: alias, fingerprint: fingerprint, path: path, sha256: sha256,
-                                          build: build, requestedAt: requestedAt))
+                                          build: build, requestedAt: requestedAt,
+                                          version: UpdateVersion.publicVersion(value["version"] as? String)))
     }
 
     /// ISO 8601 with a zone; fractional seconds of any length are ignored.
@@ -142,11 +144,14 @@ final class UpdatePushCoordinator {
         let local: Int?
         let automatic: Bool
         let deadline: Date?
+        var version: String? = nil
+        var localVersion: String? = nil
     }
 
     struct Dependencies {
         var now: @MainActor () -> Date = Date.init
         var localBuild: @MainActor () -> Int? = { UpdateVersion.parse(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) }
+        var localVersion: @MainActor () -> String? = { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String }
         var autoInstall: @MainActor (String) -> Bool
         /// Shows the prompt and returns a function that closes it. The prompt is on screen when this returns.
         var present: @MainActor (Prompt, @escaping @MainActor (UpdatePushChoice) -> Void) -> (@MainActor () -> Void)
@@ -223,7 +228,8 @@ final class UpdatePushCoordinator {
         let automatic = dependencies.autoInstall(request.fingerprint)
         let deadline = automatic ? dependencies.now().addingTimeInterval(Self.countdown) : nil
         let prompt = Prompt(alias: request.alias, fingerprint: request.fingerprint, build: request.build, local: local,
-                            automatic: automatic, deadline: deadline)
+                            automatic: automatic, deadline: deadline, version: request.version,
+                            localVersion: dependencies.localVersion())
         dismiss = dependencies.present(prompt) { [weak self] choice in self?.choose(choice, request) }
         UpdatePushFiles.writeResult(home: home, requestID: request.requestID, code: "prompted", reason: nil, at: dependencies.now())
         if automatic {

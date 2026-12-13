@@ -30,7 +30,7 @@ VERSIONS = (
     _protocol_rev(2025, 6, 18),
     _protocol_rev(2025, 11, 25),
 )
-SERVER_INFO = {"name": "Starfix", "version": "0.1.0"}
+SERVER_INFO = {"name": "Starfix", "version": ctl.server_version()}
 SERVER_INSTRUCTIONS = "Starfix 任务阻塞长轮询监听与回执接口"
 DEFAULT_WAIT_SECONDS = 20
 MAX_WAIT_SECONDS = 25

@@ -12,7 +12,7 @@ window.FleetComposerPair = (() => {
     if (origins.size > 200) origins.delete(origins.keys().next().value);
   }
 
-  function mount(node, marker, {tray, submit, bindPick}) {
+  function mount(node, marker, {tray, submit, bindPick, bindSend}) {
     const original = node.querySelector('textarea');
     const well = document.importNode(node.querySelector('.composer-well'), true);
     const box = document.createElement('div');
@@ -102,7 +102,8 @@ window.FleetComposerPair = (() => {
       if (!original.dispatchEvent(forwarded)) event.preventDefault();
     });
     const sendHere = () => { if (!originalSend.disabled) submit(input); };
-    send.addEventListener('click', sendHere);
+    if (bindSend) bindSend(send, sendHere);
+    else send.addEventListener('click', sendHere);
     window.Fleet.bindEnterToSend(input, sendHere);
 
     const controls = [...well.querySelectorAll('textarea,button')].filter(el => el.id);
