@@ -41,7 +41,8 @@ def _declared(path):
             key = re.sub(r"""[\s"']""", "", line.partition("#")[0])
             if key.startswith("["):
                 in_servers = key == "[mcp_servers]"
-            if (key.startswith(("[mcp_servers.computer-use]", "mcp_servers.computer-use.", "mcp_servers.computer-use="))
+            if (key.startswith(("[mcp_servers.computer-use]", "[mcp_servers.computer-use.",
+                                "mcp_servers.computer-use.", "mcp_servers.computer-use="))
                     or in_servers and key.startswith(("computer-use=", "computer-use."))
                     or key.startswith("mcp_servers=") and "computer-use=" in key):
                 return True
