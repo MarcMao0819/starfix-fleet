@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#3-分钟跑起来">快速开始</a> ·
-  <a href="#和同事的舰队一起干">和同事协作</a> ·
+  <a href="#和同事的助手一起干">和同事协作</a> ·
   <a href="docs/README.md">文档</a> ·
   <a href="docs/demo/">演示页</a> ·
   <a href="LICENSE">MIT 许可证</a>
@@ -19,7 +19,7 @@
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/hero-animated-mobile-dark.svg">
     <source media="(max-width: 600px)" srcset="docs/assets/readme/zh-CN/hero-animated-mobile-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/hero-animated-dark.svg">
-    <img src="docs/assets/readme/zh-CN/hero-animated-light.svg" width="100%" alt="Starfix 窗口示意图：左边是舰长和舰员的名册，中间是对话，顶部弹出等负责人定的问题，额度条在走。">
+    <img src="docs/assets/readme/zh-CN/hero-animated-light.svg" width="100%" alt="Starfix 窗口示意图：左边是成员名册（如 Starfix 项目经理、ERP 项目经理和他们手下的开发、测试），中间是对话，顶部弹出等负责人定的问题，额度条在走。">
   </picture>
 </p>
 
@@ -39,7 +39,7 @@
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/feature-waiting-mobile-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/assets/readme/zh-CN/feature-waiting-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/feature-waiting-dark.svg">
-  <img src="docs/assets/readme/zh-CN/feature-waiting-light.svg" width="100%" alt="示意图：一棵名册树，书记、两位舰长和他们的舰员，各带一个状态标签。">
+  <img src="docs/assets/readme/zh-CN/feature-waiting-light.svg" width="100%" alt="示意图：一棵名册树，书记、Starfix 项目经理和 ERP 项目经理，以及他们手下的成员，各带一个状态标签。">
 </picture>
 
 **在一处做决定。** 负责人页汇集「等你定」「要你知道」「各线手上的事」。可以按建议选答、自己写一句，也能看每一句送到了谁。
@@ -78,9 +78,9 @@
   <img src="docs/assets/readme/zh-CN/feature-handoff-light.svg" width="100%" alt="示意图：旧会话写交接卡，上下文管家核对，新会话读卡并确认接班。">
 </picture>
 
-## 和同事的舰队一起干
+## 和同事的助手一起干
 
-Starfix 不只管你这一台电脑。同一局域网里，你的舰队能和同事电脑上的助手一起把活干完：看得到对方在做什么，配对后能把话直接派过去。
+Starfix 不只管你这一台电脑。同一局域网里，你的助手团队能和同事电脑上的助手一起把活干完：看得到对方在做什么，配对后能把话直接派过去。
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/zh-CN/feature-peers-mobile-dark.svg">
@@ -89,7 +89,7 @@ Starfix 不只管你这一台电脑。同一局域网里，你的舰队能和同
   <img src="docs/assets/readme/zh-CN/feature-peers-light.svg" width="100%" alt="示意图：你的 Mac 经 SSH 读同事的看板，配对后把话发给同事的书记或成员，两台 Mac 之间传递核验过的更新包；下方是跨机投递的几种状态。">
 </picture>
 
-- **看同事的舰队。** 添加远程主机，填称呼、SSH 连接信息和看板端口。Starfix 经 SSH 读取对方的看板，按主机分开显示成员、忙闲和会话。哪台连不上，单独提示。
+- **看同事的助手。** 添加远程主机，填称呼、SSH 连接信息和看板端口。Starfix 经 SSH 读取对方的看板，按主机分开显示成员、忙闲和会话。哪台连不上，单独提示。
 - **给同事的助手发话。** 对方开启并授权配对后才能发话。由对方决定你的话直达成员，还是统一交给他的书记。登记同事的书记后，往来、待发消息和回报都查得到。
 - **知道话走到了哪一步。** 对方离线时话先排队。到了对方电脑、被对方接走、送达未确认，各有各的状态。
 - **一起升级。** 已配对且版本兼容的 Mac 之间，可以经同一条通道传更新包，收到的一方先核验再装。也可以另设局域网更新源。
@@ -115,7 +115,7 @@ Starfix 不只管你这一台电脑。同一局域网里，你的舰队能和同
 bash apps/mac/scripts/build-app.sh
 ```
 
-程序、ZIP 和 DMG 都在 `apps/mac/build/`。首次启动时，引导会检查 `tmux`、`python3`，以及 `claude`、`codex`、`cursor-agent`、`agy`、`opencode` 中至少一个。之后可以先进演示模式，再建自己的舰队。每一步见[快速上手](docs/getting-started.md)。Windows 指挥台另有说明，见 [apps/windows/README.md](apps/windows/README.md)。
+程序、ZIP 和 DMG 都在 `apps/mac/build/`。首次启动时，引导会检查 `tmux`、`python3`，以及 `claude`、`codex`、`cursor-agent`、`agy`、`opencode` 中至少一个。之后可以先进演示模式，再建自己的助手团队。每一步见[快速上手](docs/getting-started.md)。Windows 指挥台另有说明，见 [apps/windows/README.md](apps/windows/README.md)。
 
 ## 它是怎么工作的
 
@@ -126,7 +126,7 @@ bash apps/mac/scripts/build-app.sh
   <img src="docs/assets/readme/zh-CN/how-it-works-light.svg" width="100%" alt="原理图：负责人选收件人，Starfix 查名册，经 iTerm2 标签、tmux 窗格或桌面版适配器送到目标会话，并记下投递回执。">
 </picture>
 
-负责人做决定。舰长负责一条线，拆分任务、派单并验收。舰员完成工作并交回执。书记可以统筹整支舰队。
+负责人做决定。带一条线的成员（比如 Starfix 项目经理、ERP 项目经理）拆分任务、派单并验收。执行的成员（比如前端开发、测试工程师）完成工作并交回执。书记可以统筹整个助手团队。
 
 发话时，Starfix 先在名册里查到这位成员，再走他绑定的通道：iTerm2 标签、tmux 窗格或桌面版适配器。话可以在本机排队，也可以进对方程序自己的队列。证据不足时，回执停在「送达未确认」。「已送到会话」只说明话送到了，不等于任务完成，任务完成要靠验收。
 
