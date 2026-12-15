@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#try-it-in-3-minutes">Quick start</a> ·
-  <a href="#work-with-your-colleagues-fleets">Work with colleagues</a> ·
+  <a href="#work-with-your-colleagues-agents">Work with colleagues</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="docs/demo/">Demo page</a> ·
   <a href="LICENSE">MIT License</a>
@@ -19,7 +19,7 @@
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/hero-animated-mobile-dark.svg">
     <source media="(max-width: 600px)" srcset="docs/assets/readme/en/hero-animated-mobile-light.svg">
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/hero-animated-dark.svg">
-    <img src="docs/assets/readme/en/hero-animated-light.svg" width="100%" alt="Illustration of the Starfix window: a roster of captains and crew members on the left, a conversation in the middle, a question waiting on the Owner at the top, and quota bars that fill up.">
+    <img src="docs/assets/readme/en/hero-animated-light.svg" width="100%" alt="Illustration of the Starfix window: a roster of members on the left (such as a Starfix PM and an ERP PM with the developers and testers they lead), a conversation in the middle, a question waiting on the Owner at the top, and quota bars that fill up.">
   </picture>
 </p>
 
@@ -39,7 +39,7 @@ The images below are illustrations built from the product's documented behavior.
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-waiting-mobile-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/assets/readme/en/feature-waiting-mobile-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-waiting-dark.svg">
-  <img src="docs/assets/readme/en/feature-waiting-light.svg" width="100%" alt="Illustration: a roster tree with a Secretary, two captains and their crew members, each with a status label.">
+  <img src="docs/assets/readme/en/feature-waiting-light.svg" width="100%" alt="Illustration: a roster tree with a Secretary, a Starfix PM and an ERP PM, and the members they lead, each with a status label.">
 </picture>
 
 **Decide in one place.** The Owner page collects Decide, Updates and Work by team. Pick a suggested answer, write your own line, or see who each answer reached.
@@ -78,9 +78,9 @@ The images below are illustrations built from the product's documented behavior.
   <img src="docs/assets/readme/en/feature-handoff-light.svg" width="100%" alt="Illustration: an old session writes a handoff card, the context steward checks it, and a new session reads it and confirms.">
 </picture>
 
-## Work with your colleagues’ fleets
+## Work with your colleagues’ agents
 
-Starfix is not limited to your own computer. On the same local network, your fleet can get work done together with the agents on your colleagues’ computers: you see what they are doing, and once paired you can send them words directly.
+Starfix is not limited to your own computer. On the same local network, your agents can get work done together with the agents on your colleagues’ computers: you see what they are doing, and once paired you can send them words directly.
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/assets/readme/en/feature-peers-mobile-dark.svg">
@@ -89,7 +89,7 @@ Starfix is not limited to your own computer. On the same local network, your fle
   <img src="docs/assets/readme/en/feature-peers-light.svg" width="100%" alt="Illustration: your Mac reads a colleague’s board over SSH, sends words to the colleague’s Secretary or a member once paired, and passes checked update packages between the two Macs. Below are the cross-machine delivery states.">
 </picture>
 
-- **See a colleague’s fleet.** Add a remote host with a name, the SSH connection details and the board port. Starfix reads that board over SSH and shows members, busy state and sessions for each host. A host that cannot connect is flagged on its own.
+- **See a colleague’s agents.** Add a remote host with a name, the SSH connection details and the board port. Starfix reads that board over SSH and shows members, busy state and sessions for each host. A host that cannot connect is flagged on its own.
 - **Send words to a colleague’s agents.** Sending works once your colleague has turned on and authorized pairing. They decide whether your words go straight to a member or always to their Secretary. Register a colleague’s Secretary to see your exchanges, messages waiting to go out and their reports.
 - **Know how far a message got.** While the colleague is offline, it waits in the queue. Reaching their computer, being picked up there and delivery unconfirmed are separate states.
 - **Update together.** Paired Macs on compatible versions can pass update packages over the same channel, and the receiving Mac checks a package before installing it. A local network update source can be set up too.
@@ -115,7 +115,7 @@ The sample board needs Python 3.12. Run these steps from the repository root.
 bash apps/mac/scripts/build-app.sh
 ```
 
-The app, ZIP and DMG land in `apps/mac/build/`. On first launch, setup checks for `tmux`, `python3` and at least one of `claude`, `codex`, `cursor-agent`, `agy` or `opencode`. You can then start Demo Mode before you create your own fleet. See [Getting started](docs/getting-started.en.md) for each step. The Windows commander has its own guide in [apps/windows/README.md](apps/windows/README.md).
+The app, ZIP and DMG land in `apps/mac/build/`. On first launch, setup checks for `tmux`, `python3` and at least one of `claude`, `codex`, `cursor-agent`, `agy` or `opencode`. You can then start Demo Mode before you set up your own team of agents. See [Getting started](docs/getting-started.en.md) for each step. The Windows commander has its own guide in [apps/windows/README.md](apps/windows/README.md).
 
 ## How it works
 
@@ -126,7 +126,7 @@ The app, ZIP and DMG land in `apps/mac/build/`. On first launch, setup checks fo
   <img src="docs/assets/readme/en/how-it-works-light.svg" width="100%" alt="Diagram: the Owner picks a recipient, Starfix looks the member up in the roster, sends through an iTerm2 tab, a tmux pane or a desktop app adapter to the target session, and records a delivery receipt.">
 </picture>
 
-The Owner decides. A captain leads a team, splits and dispatches tasks, and handles acceptance. Crew members do the work and hand back receipts. A Secretary can coordinate the whole fleet.
+The Owner decides. A member who leads a team (say, a Starfix PM or an ERP PM) splits and dispatches tasks, and handles acceptance. The members doing the work (say, a frontend developer or a QA engineer) hand back receipts. A Secretary can coordinate all your agents.
 
 When you send a message, Starfix looks the member up in the roster and uses the channel that member is bound to: an iTerm2 tab, a tmux pane or a desktop app adapter. The message can wait in a local queue or in the recipient's own queue. Without enough evidence, the receipt stays at Delivery unconfirmed. Delivered to the session means the words arrived. It does not mean the task is done, which is what acceptance is for.
 

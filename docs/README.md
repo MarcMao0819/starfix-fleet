@@ -26,6 +26,7 @@
 - [Sample board](../scripts/fleet-board/README.en.md)
 - [Environment and sample data](../scripts/README-env.en.md)
 - [Mac app: build and checks](../apps/mac/README.en.md)
+- [Glossary](glossary.md)
 - [Windows commander](../apps/windows/README.md)
 
 ## 中文
